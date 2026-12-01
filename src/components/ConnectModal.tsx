@@ -1,20 +1,16 @@
-import { useState, type ChangeEvent } from 'react';
+import { useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
   ExternalLink,
   Link2,
   Lock,
   Mic,
-  MonitorSpeaker,
   Music,
   Palette,
-  Play,
   Radio,
   Search,
   ShieldCheck,
   Unlock,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -25,13 +21,9 @@ import type {
   LightConfig,
 } from '../types/music';
 import { PRESET_PALETTES, rgbToCss } from '../utils/colorExtractor';
-import {
-  getSpotifyRedirectUri,
-  searchTracksItunes,
-  type SearchTrackResult,
-} from '../services/musicSync';
+import { searchTracksItunes, type SearchTrackResult } from '../services/musicSync';
 
-export type ModalTab = 'audio' | 'lastfm' | 'link' | 'spotify' | 'theme';
+export type ModalTab = 'audio' | 'lastfm' | 'link' | 'theme';
 
 interface ConnectModalProps {
   open: boolean;
@@ -43,10 +35,7 @@ interface ConnectModalProps {
   config: LightConfig;
   onConfigChange: (patch: Partial<LightConfig>) => void;
   onStartMic: () => void;
-  onStartTabAudio: () => void;
-  onStartDemo: () => void;
   onStopAudio: () => void;
-  onAudioFileSelected: (file: File) => void;
   lastFmCreds: LastFmCredentials;
   lastFmConnected: boolean;
   lastFmError: string | null;
@@ -54,11 +43,6 @@ interface ConnectModalProps {
   onDisconnectLastFm: () => void;
   onLoadSpotifyLink: (url: string) => Promise<void>;
   onSelectSearchResult: (item: SearchTrackResult) => Promise<void>;
-  spotifyClientId: string;
-  spotifyConnected: boolean;
-  spotifyError: string | null;
-  onConnectSpotifyPkce: (clientId: string) => Promise<void>;
-  onDisconnectSpotify: () => void;
   activePalette: ColorPalette;
   onSelectPalette: (palette: ColorPalette) => void;
 }
@@ -73,10 +57,7 @@ export function ConnectModal({
   config,
   onConfigChange,
   onStartMic,
-  onStartTabAudio,
-  onStartDemo,
   onStopAudio,
-  onAudioFileSelected,
   lastFmCreds,
   lastFmConnected,
   lastFmError,
@@ -84,11 +65,6 @@ export function ConnectModal({
   onDisconnectLastFm,
   onLoadSpotifyLink,
   onSelectSearchResult,
-  spotifyClientId,
-  spotifyConnected,
-  spotifyError,
-  onConnectSpotifyPkce,
-  onDisconnectSpotify,
   activePalette,
   onSelectPalette,
 }: ConnectModalProps) {
@@ -105,18 +81,9 @@ export function ConnectModal({
   const [searchResults, setSearchResults] = useState<SearchTrackResult[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const [clientIdInput, setClientIdInput] = useState(spotifyClientId);
-
   if (!open) return null;
 
   const isSecure = typeof window !== 'undefined' ? window.isSecureContext : true;
-
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onAudioFileSelected(file);
-    }
-  };
 
   const handleLoadLink = async () => {
     setLinkError(null);
@@ -152,7 +119,6 @@ export function ConnectModal({
     { id: 'audio', label: 'Audio & Mic' },
     { id: 'lastfm', label: 'Spotify Free' },
     { id: 'link', label: 'Link / Search' },
-    { id: 'spotify', label: 'Premium API' },
     { id: 'theme', label: 'Colors & Safety' },
   ];
 
@@ -168,9 +134,9 @@ export function ConnectModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-white">Connect Music & Lights</h2>
+            <h2 className="text-base font-semibold text-white">Screen Groove Settings</h2>
             <p className="text-xs text-white/60">
-              Pure browser sync — works on phone, tablet, or PC
+              Sync Spotify song colors and room beat detection
             </p>
           </div>
           <button
@@ -210,9 +176,8 @@ export function ConnectModal({
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <div>
                     <strong>HTTPS required for phone mic:</strong> Mobile browsers block microphone
-                    access on plain HTTP LAN addresses. Run{' '}
-                    <code className="rounded bg-black/40 px-1 py-0.5">npm run dev:https</code> or
-                    host the static build on Vercel/Netlify/GitHub Pages for HTTPS.
+                    access on plain HTTP addresses. Open Screen Groove over HTTPS (or localhost on
+                    PC).
                   </div>
                 </div>
               )}
@@ -224,91 +189,31 @@ export function ConnectModal({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={audioSource === 'mic' ? onStopAudio : onStartMic}
-                  className={`flex items-center gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    audioSource === 'mic'
-                      ? 'border-emerald-400/60 bg-emerald-500/15'
-                      : 'border-white/10 bg-white/5 hover:bg-white/10'
-                  }`}
-                >
-                  <div className="rounded-xl bg-emerald-400/20 p-2.5 text-emerald-300">
-                    <Mic className="h-5 w-5" />
+              <button
+                type="button"
+                onClick={audioSource === 'mic' ? onStopAudio : onStartMic}
+                className={`flex w-full items-center gap-3.5 rounded-2xl border p-4 text-left transition ${
+                  audioSource === 'mic'
+                    ? 'border-emerald-400/60 bg-emerald-500/15'
+                    : 'border-white/10 bg-white/5 hover:bg-white/10'
+                }`}
+              >
+                <div className="rounded-xl bg-emerald-400/20 p-2.5 text-emerald-300">
+                  <Mic className="h-5 w-5" />
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold text-white">
+                    {audioSource === 'mic' ? 'Microphone Listening — Tap to Stop' : 'Start Live Microphone'}
                   </div>
-                  <div>
-                    <div className="font-semibold text-white">
-                      {audioSource === 'mic' ? 'Stop Microphone' : 'Live Microphone'}
-                    </div>
-                    <div className="text-xs text-white/60">
-                      Hears music from phone or room speakers
-                    </div>
+                  <div className="text-xs text-white/60">
+                    Reacts in real time to music playing from your phone or room speakers
                   </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={audioSource === 'tab' ? onStopAudio : onStartTabAudio}
-                  className={`flex items-center gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    audioSource === 'tab'
-                      ? 'border-sky-400/60 bg-sky-500/15'
-                      : 'border-white/10 bg-white/5 hover:bg-white/10'
-                  }`}
-                >
-                  <div className="rounded-xl bg-sky-400/20 p-2.5 text-sky-300">
-                    <MonitorSpeaker className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="font-semibold text-white">
-                      {audioSource === 'tab' ? 'Stop Tab Audio' : 'PC Tab / System Audio'}
-                    </div>
-                    <div className="text-xs text-white/60">
-                      Direct digital capture on Chrome/Edge
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={audioSource === 'demo' ? onStopAudio : onStartDemo}
-                  className={`flex items-center gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    audioSource === 'demo'
-                      ? 'border-fuchsia-400/60 bg-fuchsia-500/15'
-                      : 'border-white/10 bg-white/5 hover:bg-white/10'
-                  }`}
-                >
-                  <div className="rounded-xl bg-fuchsia-400/20 p-2.5 text-fuchsia-300">
-                    <Play className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="font-semibold text-white">
-                      {audioSource === 'demo' ? 'Stop Demo Groove' : 'Built-in Demo Groove'}
-                    </div>
-                    <div className="text-xs text-white/60">Instant 118 BPM beat preview</div>
-                  </div>
-                </button>
-
-                <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-left transition hover:bg-white/10">
-                  <div className="rounded-xl bg-amber-400/20 p-2.5 text-amber-300">
-                    <Upload className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="font-semibold text-white">Local Audio File</div>
-                    <div className="text-xs text-white/60">Play MP3, WAV, or OGG directly</div>
-                  </div>
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
-                </label>
-              </div>
+                </div>
+              </button>
 
               {/* Tuning Sliders */}
               <div className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-                {audioSource !== 'none' && (
+                {audioSource === 'mic' && (
                   <div className="space-y-1.5 pb-1">
                     <div className="flex justify-between text-xs">
                       <span className="text-white/80">Live Input Level vs Noise Gate</span>
@@ -319,9 +224,7 @@ export function ConnectModal({
                     <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-black/50">
                       <div
                         className={`h-full transition-all duration-75 ${
-                          metrics.peakLevel > config.noiseGate
-                            ? 'bg-emerald-400'
-                            : 'bg-white/35'
+                          metrics.peakLevel > config.noiseGate ? 'bg-emerald-400' : 'bg-white/35'
                         }`}
                         style={{ width: `${Math.min(100, Math.round(metrics.peakLevel * 100))}%` }}
                       />
@@ -351,7 +254,7 @@ export function ConnectModal({
                     step={0.01}
                     value={config.noiseGate}
                     onChange={(e) => onConfigChange({ noiseGate: parseFloat(e.target.value) })}
-                    className="lumina-range w-full"
+                    className="sg-range w-full"
                   />
                 </div>
 
@@ -367,25 +270,7 @@ export function ConnectModal({
                     step={0.05}
                     value={config.sensitivity}
                     onChange={(e) => onConfigChange({ sensitivity: parseFloat(e.target.value) })}
-                    className="lumina-range w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-white/80">Room Brightness</span>
-                    <span className="font-mono text-white">
-                      {Math.round(config.intensity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={1}
-                    step={0.05}
-                    value={config.intensity}
-                    onChange={(e) => onConfigChange({ intensity: parseFloat(e.target.value) })}
-                    className="lumina-range w-full"
+                    className="sg-range w-full"
                   />
                 </div>
 
@@ -407,16 +292,15 @@ export function ConnectModal({
               <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3.5 text-xs leading-relaxed text-emerald-100">
                 <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-emerald-300">
                   <Radio className="h-4 w-4" />
-                  Automatic Track & Color Sync for Spotify Free
+                  Automatic Spotify Free Sync via Last.fm
                 </div>
                 <p className="text-white/80">
-                  Spotify requires Premium for its official Developer API, so the easiest free way
-                  to auto-sync what plays on your phone is linking Spotify to a free{' '}
-                  <strong>Last.fm</strong> account:
+                  Link your Spotify account to a free <strong>Last.fm</strong> account so Screen
+                  Groove automatically picks up each song and its album cover colors:
                 </p>
                 <ol className="mt-2 list-inside list-decimal space-y-1 text-white/75">
                   <li>
-                    Create or sign into{' '}
+                    Open{' '}
                     <a
                       href="https://www.last.fm/settings/applications"
                       target="_blank"
@@ -428,7 +312,7 @@ export function ConnectModal({
                     and click <strong>Connect</strong> next to <em>Spotify Scrobbling</em>.
                   </li>
                   <li>
-                    Get a free API key in 10 seconds at{' '}
+                    Get a free API key at{' '}
                     <a
                       href="https://www.last.fm/api/account/create"
                       target="_blank"
@@ -439,7 +323,7 @@ export function ConnectModal({
                     </a>
                     .
                   </li>
-                  <li>Enter your username and API key below (stored only in your browser).</li>
+                  <li>Enter your username and API key below (saved locally in your browser).</li>
                 </ol>
               </div>
 
@@ -482,7 +366,7 @@ export function ConnectModal({
                     step={2000}
                     value={lfmPoll}
                     onChange={(e) => setLfmPoll(parseInt(e.target.value, 10))}
-                    className="lumina-range w-full"
+                    className="sg-range w-full"
                   />
                 </div>
               </div>
@@ -513,9 +397,8 @@ export function ConnectModal({
           {tab === 'link' && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 text-xs text-white/75">
-                <strong>Zero-setup option:</strong> On Spotify mobile, tap{' '}
-                <em>Share → Copy Link</em> on any track, album, or playlist and paste it here to
-                instantly extract its cover colors — or search any song below.
+                On Spotify mobile, tap <em>Share → Copy Link</em> on any track, album, or playlist
+                and paste it here to extract its cover colors — or search any song below.
               </div>
 
               {linkError && (
@@ -604,70 +487,6 @@ export function ConnectModal({
                       </button>
                     ))}
                   </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {tab === 'spotify' && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-amber-400/25 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100">
-                <strong>Spotify Premium Notice:</strong> Under Spotify&apos;s current Developer Mode
-                policy, creating a Spotify Client ID requires an active{' '}
-                <strong>Spotify Premium</strong> subscription. If you use Spotify Free, use the{' '}
-                <strong>Spotify Free (Last.fm)</strong> or <strong>Link / Search</strong> tab
-                instead!
-              </div>
-
-              {spotifyError && (
-                <div className="flex items-start gap-2 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{spotifyError}</span>
-                </div>
-              )}
-
-              {spotifyConnected && (
-                <div className="flex items-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>Connected directly via Spotify PKCE OAuth.</span>
-                </div>
-              )}
-
-              <div className="space-y-2 text-xs text-white/70">
-                <div>Add this Redirect URI in your Spotify Developer Dashboard:</div>
-                <code className="block break-all rounded-xl border border-white/10 bg-black/50 p-2.5 text-[11px] text-sky-300">
-                  {getSpotifyRedirectUri()}
-                </code>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-white/70">Spotify App Client ID</label>
-                <input
-                  type="text"
-                  value={clientIdInput}
-                  onChange={(e) => setClientIdInput(e.target.value)}
-                  placeholder="Enter Spotify Client ID"
-                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={!clientIdInput.trim()}
-                  onClick={() => void onConnectSpotifyPkce(clientIdInput)}
-                  className="flex-1 rounded-xl bg-[#1DB954] px-4 py-2.5 text-xs font-semibold text-black hover:bg-[#1ed760] disabled:opacity-45 transition"
-                >
-                  {spotifyConnected ? 'Reconnect Spotify' : 'Login with Spotify'}
-                </button>
-                {spotifyConnected && (
-                  <button
-                    type="button"
-                    onClick={onDisconnectSpotify}
-                    className="rounded-xl bg-white/10 px-4 py-2.5 text-xs font-medium text-white hover:bg-white/20"
-                  >
-                    Disconnect
-                  </button>
                 )}
               </div>
             </div>
@@ -772,7 +591,7 @@ export function ConnectModal({
                     step={0.05}
                     value={config.intensity}
                     onChange={(e) => onConfigChange({ intensity: parseFloat(e.target.value) })}
-                    className="lumina-range w-full"
+                    className="sg-range w-full"
                   />
                 </div>
               </div>

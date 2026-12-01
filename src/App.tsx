@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audio/audioEngine';
-import { createIdleMetrics } from './audio/beatDetector';
+import { createSilentMetrics } from './audio/beatDetector';
 import { ConnectModal, type ModalTab } from './components/ConnectModal';
 import { ControlDock } from './components/ControlDock';
 import { LightCanvas } from './components/LightCanvas';
 import { NowPlayingCard } from './components/NowPlayingCard';
 import {
-  clearStoredSpotifyTokens,
   fetchLastFmNowPlaying,
-  fetchSpotifyCurrentlyPlaying,
   fetchSpotifyLinkInfo,
-  handleSpotifyOAuthCallback,
-  loadStoredSpotifyTokens,
-  startSpotifyPkceLogin,
   type SearchTrackResult,
-  type SpotifyTokenBundle,
 } from './services/musicSync';
 import type {
   AudioMetrics,
@@ -31,9 +25,8 @@ import {
   seedPaletteFromString,
 } from './utils/colorExtractor';
 
-const CONFIG_STORAGE_KEY = 'luminasync_config';
-const LASTFM_STORAGE_KEY = 'luminasync_lastfm';
-const SPOTIFY_CLIENT_ID_KEY = 'luminasync_spotify_client_id';
+const CONFIG_STORAGE_KEY = 'screengroove_config';
+const LASTFM_STORAGE_KEY = 'screengroove_lastfm';
 
 const DEFAULT_CONFIG: LightConfig = {
   mode: 'aurora',
@@ -44,7 +37,6 @@ const DEFAULT_CONFIG: LightConfig = {
   gentleMode: false,
   paletteLocked: false,
   showArtworkCard: true,
-  autoHideHud: false,
 };
 
 function loadConfig(): LightConfig {
@@ -84,7 +76,7 @@ export function App() {
   const [track, setTrack] = useState<TrackInfo | null>(null);
   const [audioSource, setAudioSource] = useState<AudioSourceType>('none');
   const [audioError, setAudioError] = useState<string | null>(null);
-  const [metrics, setMetrics] = useState<AudioMetrics>(() => createIdleMetrics(0));
+  const [metrics, setMetrics] = useState<AudioMetrics>(() => createSilentMetrics());
 
   const [hudVisible, setHudVisible] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -98,14 +90,6 @@ export function App() {
     () => Boolean(loadLastFmCreds().username && loadLastFmCreds().apiKey),
   );
   const [lastFmError, setLastFmError] = useState<string | null>(null);
-
-  const [spotifyClientId, setSpotifyClientId] = useState(
-    () => localStorage.getItem(SPOTIFY_CLIENT_ID_KEY) || '',
-  );
-  const [spotifyTokens, setSpotifyTokens] = useState<SpotifyTokenBundle | null>(
-    loadStoredSpotifyTokens,
-  );
-  const [spotifyError, setSpotifyError] = useState<string | null>(null);
 
   const lastTrackSignatureRef = useRef<string>('');
   const configRef = useRef(config);
@@ -140,26 +124,7 @@ export function App() {
     }
   }, []);
 
-  // Handle Spotify PKCE callback on redirect
-  useEffect(() => {
-    void (async () => {
-      try {
-        const tokens = await handleSpotifyOAuthCallback();
-        if (tokens) {
-          setSpotifyTokens(tokens);
-          setSpotifyClientId(tokens.clientId);
-          localStorage.setItem(SPOTIFY_CLIENT_ID_KEY, tokens.clientId);
-          setSpotifyError(null);
-        }
-      } catch (err) {
-        setSpotifyError(err instanceof Error ? err.message : 'Spotify login failed.');
-        setModalTab('spotify');
-        setModalOpen(true);
-      }
-    })();
-  }, []);
-
-  // Poll Last.fm for Spotify Free live scrobble / now-playing updates
+  // Poll Last.fm for live Spotify Free scrobble / now-playing updates
   useEffect(() => {
     if (!lastFmEnabled || !lastFmCreds.username || !lastFmCreds.apiKey) return;
 
@@ -187,38 +152,6 @@ export function App() {
     };
   }, [lastFmEnabled, lastFmCreds, applyTrackUpdate]);
 
-  // Poll Spotify Direct Web API when PKCE tokens exist
-  useEffect(() => {
-    if (!spotifyTokens) return;
-
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const res = await fetchSpotifyCurrentlyPlaying(spotifyTokens);
-        if (cancelled) return;
-        if (res.bundle.accessToken !== spotifyTokens.accessToken) {
-          setSpotifyTokens(res.bundle);
-        }
-        setSpotifyError(null);
-        if (res.track) {
-          await applyTrackUpdate(res.track);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setSpotifyError(err instanceof Error ? err.message : 'Spotify sync error.');
-        }
-      }
-    };
-
-    void poll();
-    const id = window.setInterval(() => void poll(), 4500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [spotifyTokens, applyTrackUpdate]);
-
-  // Keep fullscreen state synchronized
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -227,7 +160,6 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Re-acquire Wake Lock if tab returns to foreground
   useEffect(() => {
     if (!wakeLockActive) return;
     const onVisibility = async () => {
@@ -264,65 +196,11 @@ export function App() {
     }
   }, [audioEngine, audioSource, handleStartMic]);
 
-  const handleStartTabAudio = useCallback(async () => {
-    setAudioError(null);
-    const status = await audioEngine.startTabAudio();
-    setAudioSource(status.source);
-    if (status.error) {
-      setAudioError(status.error);
-    }
-  }, [audioEngine]);
-
-  const handleStartDemo = useCallback(() => {
-    setAudioError(null);
-    const status = audioEngine.startDemoGroove(118);
-    setAudioSource(status.source);
-    if (!track) {
-      void applyTrackUpdate({
-        title: 'Midnight Synthwave Demo',
-        artist: '118 BPM Beat Generator',
-        source: 'manual',
-        isPlaying: true,
-        updatedAt: Date.now(),
-      });
-    }
-  }, [audioEngine, track, applyTrackUpdate]);
-
-  const handleToggleDemo = useCallback(() => {
-    if (audioSource === 'demo') {
-      audioEngine.stop();
-      setAudioSource('none');
-    } else {
-      handleStartDemo();
-    }
-  }, [audioEngine, audioSource, handleStartDemo]);
-
   const handleStopAudio = useCallback(() => {
     audioEngine.stop();
     setAudioSource('none');
     setAudioError(null);
   }, [audioEngine]);
-
-  const handleAudioFileSelected = useCallback(
-    async (file: File) => {
-      setAudioError(null);
-      const status = await audioEngine.startAudioFile(file);
-      setAudioSource(status.source);
-      if (status.error) {
-        setAudioError(status.error);
-        return;
-      }
-      const cleanName = file.name.replace(/\.[^.]+$/, '');
-      await applyTrackUpdate({
-        title: cleanName,
-        artist: 'Local Audio File',
-        source: 'manual',
-        isPlaying: true,
-        updatedAt: Date.now(),
-      });
-    },
-    [audioEngine, applyTrackUpdate],
-  );
 
   const handleToggleWakeLock = useCallback(async () => {
     if (wakeLockActive) {
@@ -333,6 +211,8 @@ export function App() {
     }
     if (!('wakeLock' in navigator)) {
       setAudioError('Screen Wake Lock is not supported in this browser.');
+      setModalTab('audio');
+      setModalOpen(true);
       return;
     }
     try {
@@ -343,6 +223,8 @@ export function App() {
       setWakeLockActive(true);
     } catch {
       setAudioError('Could not lock screen awake in this browser.');
+      setModalTab('audio');
+      setModalOpen(true);
     }
   }, [wakeLockActive]);
 
@@ -396,24 +278,10 @@ export function App() {
     [applyTrackUpdate],
   );
 
-  const handleConnectSpotifyPkce = useCallback(async (clientId: string) => {
-    setSpotifyError(null);
-    setSpotifyClientId(clientId);
-    localStorage.setItem(SPOTIFY_CLIENT_ID_KEY, clientId.trim());
-    await startSpotifyPkceLogin(clientId);
-  }, []);
-
-  const handleDisconnectSpotify = useCallback(() => {
-    clearStoredSpotifyTokens();
-    setSpotifyTokens(null);
-    setSpotifyError(null);
-  }, []);
-
   const updateConfig = useCallback((patch: Partial<LightConfig>) => {
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  // Keyboard shortcuts on desktop
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -450,10 +318,6 @@ export function App() {
         audioSource={audioSource}
         metrics={metrics}
         visible={hudVisible && config.showArtworkCard}
-        onOpenConnect={() => {
-          setModalTab('lastfm');
-          setModalOpen(true);
-        }}
       />
 
       <ControlDock
@@ -463,15 +327,8 @@ export function App() {
         isFullscreen={isFullscreen}
         wakeLockActive={wakeLockActive}
         onToggleMic={handleToggleMic}
-        onToggleDemo={handleToggleDemo}
         onModeChange={(mode) => updateConfig({ mode })}
         onIntensityChange={(intensity) => updateConfig({ intensity })}
-        onTapTempo={() => {
-          const bpm = audioEngine.registerTapTempo();
-          if (bpm > 0) {
-            setMetrics((prev) => ({ ...prev, bpm }));
-          }
-        }}
         onToggleWakeLock={() => void handleToggleWakeLock()}
         onToggleFullscreen={() => void handleToggleFullscreen()}
         onHideHud={() => setHudVisible(false)}
@@ -492,10 +349,7 @@ export function App() {
           config={config}
           onConfigChange={updateConfig}
           onStartMic={() => void handleStartMic()}
-          onStartTabAudio={() => void handleStartTabAudio()}
-          onStartDemo={handleStartDemo}
           onStopAudio={handleStopAudio}
-          onAudioFileSelected={(file) => void handleAudioFileSelected(file)}
           lastFmCreds={lastFmCreds}
           lastFmConnected={lastFmEnabled}
           lastFmError={lastFmError}
@@ -503,11 +357,6 @@ export function App() {
           onDisconnectLastFm={handleDisconnectLastFm}
           onLoadSpotifyLink={handleLoadSpotifyLink}
           onSelectSearchResult={handleSelectSearchResult}
-          spotifyClientId={spotifyClientId}
-          spotifyConnected={Boolean(spotifyTokens)}
-          spotifyError={spotifyError}
-          onConnectSpotifyPkce={handleConnectSpotifyPkce}
-          onDisconnectSpotify={handleDisconnectSpotify}
           activePalette={palette}
           onSelectPalette={(nextPalette) => setPalette(nextPalette)}
         />

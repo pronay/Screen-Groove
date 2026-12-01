@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from './audioEngine';
 
-describe('AudioEngine Web Audio routing', () => {
+describe('AudioEngine microphone routing', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('never routes analyser or microphone input into speaker destination after Demo Groove', async () => {
-    const analyserConnections = new Set<unknown>();
+  it('connects microphone to analyser only and never routes audio to speakers', async () => {
     const destination = { kind: 'destination' };
+    const analyserConnect = vi.fn();
+    const analyserDisconnect = vi.fn();
+    const micSourceConnect = vi.fn();
+    const micSourceDisconnect = vi.fn();
 
     const analyserNode = {
       fftSize: 2048,
@@ -16,42 +19,27 @@ describe('AudioEngine Web Audio routing', () => {
       minDecibels: -100,
       maxDecibels: -30,
       smoothingTimeConstant: 0.8,
-      connect: vi.fn((target: unknown) => analyserConnections.add(target)),
-      disconnect: vi.fn(() => analyserConnections.clear()),
+      connect: analyserConnect,
+      disconnect: analyserDisconnect,
       getByteFrequencyData: vi.fn(),
     };
-
-    const makeConnectable = () => ({
-      gain: { value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
-      type: 'lowpass',
-      frequency: { value: 1000, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-      start: vi.fn(),
-      stop: vi.fn(),
-    });
 
     const mockCtx = {
       state: 'running',
       sampleRate: 48000,
-      currentTime: 0,
       destination,
       resume: vi.fn(async () => undefined),
       createAnalyser: vi.fn(() => analyserNode),
-      createGain: vi.fn(() => makeConnectable()),
-      createOscillator: vi.fn(() => makeConnectable()),
-      createBiquadFilter: vi.fn(() => makeConnectable()),
-      createBuffer: vi.fn(() => ({ getChannelData: () => new Float32Array(128) })),
-      createBufferSource: vi.fn(() => ({ ...makeConnectable(), buffer: null })),
-      createMediaStreamSource: vi.fn(() => makeConnectable()),
+      createMediaStreamSource: vi.fn(() => ({
+        connect: micSourceConnect,
+        disconnect: micSourceDisconnect,
+      })),
     };
 
     const stopTrack = vi.fn();
     vi.stubGlobal('window', {
       AudioContext: vi.fn(() => mockCtx),
       isSecureContext: true,
-      setInterval: vi.fn(() => 1),
-      clearInterval: vi.fn(),
     });
     vi.stubGlobal('navigator', {
       mediaDevices: {
@@ -62,15 +50,17 @@ describe('AudioEngine Web Audio routing', () => {
     });
 
     const engine = new AudioEngine();
-    engine.startDemoGroove(118);
-    expect(analyserConnections.has(destination)).toBe(false);
+    expect(engine.sampleMetrics(0, { sensitivity: 1, autoGain: true, gentleMode: false }).bpm).toBe(0);
 
-    const micStatus = await engine.startMic();
-    expect(micStatus.source).toBe('mic');
-    expect(analyserConnections.has(destination)).toBe(false);
-    expect(analyserNode.connect).not.toHaveBeenCalledWith(destination);
+    const status = await engine.startMic();
+    expect(status.source).toBe('mic');
+    expect(status.isActive).toBe(true);
+    expect(micSourceConnect).toHaveBeenCalledWith(analyserNode);
+    expect(analyserConnect).not.toHaveBeenCalled();
 
     engine.stop();
+    expect(micSourceDisconnect).toHaveBeenCalledTimes(1);
+    expect(analyserDisconnect).toHaveBeenCalledTimes(1);
     expect(stopTrack).toHaveBeenCalledTimes(1);
   });
 });

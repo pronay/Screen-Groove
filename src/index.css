@@ -19,7 +19,7 @@ body,
 }
 
 /* Custom subtle range slider */
-input[type="range"].lumina-range {
+input[type="range"].sg-range {
   -webkit-appearance: none;
   appearance: none;
   height: 6px;
@@ -28,7 +28,7 @@ input[type="range"].lumina-range {
   outline: none;
 }
 
-input[type="range"].lumina-range::-webkit-slider-thumb {
+input[type="range"].sg-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 16px;
@@ -39,7 +39,7 @@ input[type="range"].lumina-range::-webkit-slider-thumb {
   cursor: pointer;
 }
 
-input[type="range"].lumina-range::-moz-range-thumb {
+input[type="range"].sg-range::-moz-range-thumb {
   width: 16px;
   height: 16px;
   border: none;

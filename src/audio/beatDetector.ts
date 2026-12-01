@@ -264,30 +264,17 @@ export class BeatDetector {
   }
 }
 
-export function createIdleMetrics(nowMs: number, bpm = 108): AudioMetrics {
-  const effectiveBpm = bpm > 0 ? bpm : 108;
-  const phase = (nowMs / 1000) * (effectiveBpm / 60) * Math.PI * 2;
-  const sub = 0.22 + 0.14 * Math.sin(phase * 0.5);
-  const bass = 0.2 + 0.18 * Math.pow(Math.max(0, Math.sin(phase)), 2);
-  const mid = 0.22 + 0.12 * Math.sin(phase * 0.5 + 1.1);
-  const high = 0.12 + 0.08 * Math.cos(phase * 1.5);
-  const beat = Math.pow(Math.max(0, Math.sin(phase)), 6) * 0.45;
-  const spectrum = new Float32Array(64);
-  for (let i = 0; i < 64; i += 1) {
-    const wave = Math.sin(phase * 0.5 + i * 0.22) * 0.5 + 0.5;
-    spectrum[i] = Math.max(0.05, Math.min(0.45, wave * (0.38 - i * 0.003)));
-  }
-
+export function createSilentMetrics(): AudioMetrics {
   return {
-    subBass: Math.max(0, sub),
-    bass: Math.max(0, bass),
-    mid: Math.max(0, mid),
-    high: Math.max(0, high),
-    energy: 0.24 + beat * 0.25,
-    beat,
+    subBass: 0,
+    bass: 0,
+    mid: 0,
+    high: 0,
+    energy: 0,
+    beat: 0,
     isBeatFrame: false,
-    bpm: effectiveBpm,
-    spectrum,
+    bpm: 0,
+    spectrum: new Float32Array(64),
     peakLevel: 0,
   };
 }

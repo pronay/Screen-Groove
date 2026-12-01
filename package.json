@@ -1,9 +1,9 @@
 {
-  "name": "lumina-sync",
+  "name": "screen-groove",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Pure-browser Spotify-synced ambient light show and real-time audio visualizer",
+  "description": "Screen Groove — Spotify-synced and beat-reactive ambient room light show",
   "scripts": {
     "dev": "vite",
     "dev:https": "vite --mode https",

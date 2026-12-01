@@ -16,9 +16,9 @@ export interface ColorPalette {
 
 export type LightMode = 'aurora' | 'zones' | 'halo' | 'pulse' | 'lava';
 
-export type AudioSourceType = 'none' | 'mic' | 'tab' | 'demo' | 'file';
+export type AudioSourceType = 'none' | 'mic';
 
-export type SyncSourceType = 'manual' | 'lastfm' | 'spotify-link' | 'spotify-oauth';
+export type SyncSourceType = 'lastfm' | 'spotify-link';
 
 export interface TrackInfo {
   title: string;
@@ -53,15 +53,10 @@ export interface LightConfig {
   gentleMode: boolean;
   paletteLocked: boolean;
   showArtworkCard: boolean;
-  autoHideHud: boolean;
 }
 
 export interface LastFmCredentials {
   username: string;
   apiKey: string;
   pollIntervalMs: number;
-}
-
-export interface SpotifyOAuthConfig {
-  clientId: string;
 }
