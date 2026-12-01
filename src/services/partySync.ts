@@ -63,8 +63,23 @@ export function normalizeRoomCode(raw: string): string {
     .slice(0, 16);
 }
 
-export function getRoomJoinUrl(roomCode: string): string {
-  const url = new URL(window.location.href);
+export const PUBLIC_HOSTED_URL = 'https://pronay.github.io/Screen-Groove/';
+
+export function isLocalhostHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
+export function getRoomJoinUrl(roomCode: string, currentHref?: string): string {
+  const fallbackHref = typeof window !== 'undefined' ? window.location.href : PUBLIC_HOSTED_URL;
+  const parsedCurrent = new URL(currentHref ?? fallbackHref);
+  const url = isLocalhostHostname(parsedCurrent.hostname)
+    ? new URL(PUBLIC_HOSTED_URL)
+    : parsedCurrent;
   url.search = '';
   url.hash = '';
   url.searchParams.set('room', normalizeRoomCode(roomCode));

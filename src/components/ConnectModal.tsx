@@ -524,8 +524,11 @@ export function ConnectModal({
                           Scan with any phone camera to sync
                         </div>
                         <p className="text-[11px] text-white/65">
-                          Guests open the link and instantly match your beats, drops, and colors.
+                          Guests open the hosted HTTPS link and match your beats, drops, and colors.
                         </p>
+                        <div className="truncate rounded-lg bg-black/50 px-2.5 py-1 font-mono text-[10px] text-sky-300">
+                          {getRoomJoinUrl(partyStatus.roomCode)}
+                        </div>
                         <button
                           type="button"
                           onClick={() => void handleCopyInvite()}
