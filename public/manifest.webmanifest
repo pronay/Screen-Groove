@@ -2,13 +2,13 @@
   "name": "Screen Groove — Music Light Show",
   "short_name": "Screen Groove",
   "description": "Turn any phone, tablet, or TV screen into a Spotify-synced, beat-reactive ambient room light show.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "fullscreen",
   "background_color": "#07070c",
   "theme_color": "#07070c",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

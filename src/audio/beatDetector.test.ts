@@ -53,6 +53,48 @@ describe('BeatDetector', () => {
     expect(maxEnergy).toBe(0);
   });
 
+  it('detects buildup tension followed by an explosive drop impact', () => {
+    const detector = new BeatDetector({ sampleRate: 48000, fftSize: 2048 });
+    const steadyBins = new Uint8Array(1024);
+    const riserBins = new Uint8Array(1024);
+    const dropBins = new Uint8Array(1024);
+
+    // Steady normal track baseline for 1s
+    for (let i = 1; i <= 10; i += 1) steadyBins[i] = 120;
+    for (let i = 20; i <= 80; i += 1) steadyBins[i] = 65;
+
+    // Buildup: low bass pulls back while high-mid riser/snare surges
+    for (let i = 1; i <= 10; i += 1) riserBins[i] = 28;
+    for (let i = 20; i <= 120; i += 1) riserBins[i] = 185;
+
+    // Drop: massive sub/bass explosion
+    for (let i = 1; i <= 10; i += 1) dropBins[i] = 245;
+    for (let i = 20; i <= 80; i += 1) dropBins[i] = 110;
+
+    let t = 0;
+    for (let f = 0; f < 60; f += 1) {
+      t += 16.6;
+      detector.process(steadyBins, t, { sensitivity: 1.2, autoGain: true });
+    }
+
+    let peakBuildup = 0;
+    for (let f = 0; f < 45; f += 1) {
+      t += 16.6;
+      const res = detector.process(riserBins, t, { sensitivity: 1.2, autoGain: true });
+      if (res.buildup > peakBuildup) peakBuildup = res.buildup;
+    }
+
+    let triggeredDrop = false;
+    for (let f = 0; f < 6; f += 1) {
+      t += 16.6;
+      const res = detector.process(dropBins, t, { sensitivity: 1.2, autoGain: true });
+      if (res.isDropFrame) triggeredDrop = true;
+    }
+
+    expect(peakBuildup).toBeGreaterThan(0.3);
+    expect(triggeredDrop).toBe(true);
+  });
+
   it('detects periodic 120 BPM bass kicks and estimates BPM', () => {
     const detector = new BeatDetector({ sampleRate: 48000, fftSize: 2048 });
     const quiet = makeSilentBins();

@@ -3,13 +3,21 @@ import { AudioEngine } from './audio/audioEngine';
 import { createSilentMetrics } from './audio/beatDetector';
 import { ConnectModal, type ModalTab } from './components/ConnectModal';
 import { ControlDock } from './components/ControlDock';
-import { LightCanvas } from './components/LightCanvas';
 import { NowPlayingCard } from './components/NowPlayingCard';
+import { StageCanvas } from './components/StageCanvas';
+import { StageTypographyOverlay } from './components/StageTypographyOverlay';
 import {
   fetchLastFmNowPlaying,
   fetchSpotifyLinkInfo,
   type SearchTrackResult,
 } from './services/musicSync';
+import {
+  clearRoomFromUrl,
+  getInitialRoomFromUrl,
+  PartySyncClient,
+  type PartySyncPacket,
+  type PartyStatusSnapshot,
+} from './services/partySync';
 import type {
   AudioMetrics,
   AudioSourceType,
@@ -17,33 +25,55 @@ import type {
   LastFmCredentials,
   LightConfig,
   LightMode,
+  PartyRole,
   TrackInfo,
+  VibeProfile,
 } from './types/music';
 import {
   extractPaletteFromImageUrl,
   PRESET_PALETTES,
   seedPaletteFromString,
 } from './utils/colorExtractor';
+import { VIBE_PROFILES } from './utils/vibeProfiles';
 
-const CONFIG_STORAGE_KEY = 'screengroove_config';
+const CONFIG_STORAGE_KEY = 'screengroove_v2_config';
 const LASTFM_STORAGE_KEY = 'screengroove_lastfm';
 
 const DEFAULT_CONFIG: LightConfig = {
-  mode: 'aurora',
-  sensitivity: 1.15,
+  profile: 'party',
+  mode: 'lasers',
+  sensitivity: 1.2,
   noiseGate: 0.08,
-  intensity: 0.9,
+  intensity: 0.95,
   autoGain: true,
   gentleMode: false,
   paletteLocked: false,
   showArtworkCard: true,
+  stageText: {
+    enabled: false,
+    primaryName: '',
+    secondaryTag: '',
+    message: '',
+    placement: 'center',
+    behavior: 'pulse',
+    intervalSeconds: 15,
+    style: 'brutalist',
+  },
 };
 
 function loadConfig(): LightConfig {
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return DEFAULT_CONFIG;
-    return { ...DEFAULT_CONFIG, ...(JSON.parse(raw) as Partial<LightConfig>) };
+    const parsed = JSON.parse(raw) as Partial<LightConfig>;
+    return {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      stageText: {
+        ...DEFAULT_CONFIG.stageText,
+        ...(parsed.stageText ?? {}),
+      },
+    };
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -71,6 +101,12 @@ export function App() {
   }
   const audioEngine = audioEngineRef.current;
 
+  const partySyncRef = useRef<PartySyncClient | null>(null);
+  if (!partySyncRef.current) {
+    partySyncRef.current = new PartySyncClient();
+  }
+  const partySync = partySyncRef.current;
+
   const [config, setConfig] = useState<LightConfig>(loadConfig);
   const [palette, setPalette] = useState<ColorPalette>(PRESET_PALETTES[0]);
   const [track, setTrack] = useState<TrackInfo | null>(null);
@@ -78,9 +114,20 @@ export function App() {
   const [audioError, setAudioError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<AudioMetrics>(() => createSilentMetrics());
 
+  const [partyStatus, setPartyStatus] = useState<PartyStatusSnapshot>({
+    connectionMode: 'solo',
+    roomCode: '',
+    peerCount: 0,
+    peerSlot: 0,
+    peerTotal: 1,
+    latencyMs: 0,
+    error: null,
+  });
+  const [partyRole, setPartyRole] = useState<PartyRole>('sync');
+
   const [hudVisible, setHudVisible] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalTab, setModalTab] = useState<ModalTab>('audio');
+  const [modalTab, setModalTab] = useState<ModalTab>('stage');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -92,19 +139,51 @@ export function App() {
   const [lastFmError, setLastFmError] = useState<string | null>(null);
 
   const lastTrackSignatureRef = useRef<string>('');
+  const lastBroadcastMsRef = useRef<number>(0);
   const configRef = useRef(config);
+  const paletteRef = useRef(palette);
+  const partyStatusRef = useRef(partyStatus);
+
   configRef.current = config;
+  paletteRef.current = palette;
+  partyStatusRef.current = partyStatus;
 
   useEffect(() => {
     localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
   }, [config]);
 
+  // Wire P2P Party Sync callbacks and auto-join ?room=CODE links
   useEffect(() => {
+    partySync.setCallbacks({
+      onStatusChange: (snap) => setPartyStatus(snap),
+      onGuestPacket: (pkt: PartySyncPacket) => {
+        setPalette(pkt.palette);
+        setConfig((prev) => ({
+          ...prev,
+          mode: pkt.mode,
+          profile: pkt.profile,
+          gentleMode: pkt.gentleMode,
+          stageText: pkt.stageText,
+        }));
+      },
+    });
+
+    const initialRoom = getInitialRoomFromUrl();
+    if (initialRoom) {
+      audioEngine.stop();
+      setAudioSource('none');
+      void partySync.joinAsGuest(initialRoom).catch(() => {
+        setModalTab('party');
+        setModalOpen(true);
+      });
+    }
+
     return () => {
       audioEngine.stop();
+      void partySync.leave();
       void wakeLockRef.current?.release();
     };
-  }, [audioEngine]);
+  }, [audioEngine, partySync]);
 
   const applyTrackUpdate = useCallback(async (nextTrack: TrackInfo) => {
     setTrack(nextTrack);
@@ -124,8 +203,8 @@ export function App() {
     }
   }, []);
 
-  // Poll Last.fm for live Spotify Free scrobble / now-playing updates
   useEffect(() => {
+    if (partyStatus.connectionMode === 'guest') return;
     if (!lastFmEnabled || !lastFmCreds.username || !lastFmCreds.apiKey) return;
 
     let cancelled = false;
@@ -150,7 +229,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [lastFmEnabled, lastFmCreds, applyTrackUpdate]);
+  }, [partyStatus.connectionMode, lastFmEnabled, lastFmCreds, applyTrackUpdate]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -175,7 +254,56 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [wakeLockActive]);
 
+  const sampleCanvasMetrics = useCallback(
+    (nowMs: number): AudioMetrics => {
+      if (partyStatusRef.current.connectionMode === 'guest') {
+        return partySync.sampleGuestMetrics(nowMs);
+      }
+
+      const cfg = configRef.current;
+      const m = audioEngine.sampleMetrics(nowMs, {
+        sensitivity: cfg.sensitivity,
+        autoGain: cfg.autoGain,
+        gentleMode: cfg.gentleMode,
+        noiseGate: cfg.noiseGate,
+      });
+
+      if (partyStatusRef.current.connectionMode === 'host' && partyStatusRef.current.peerCount > 0) {
+        const forceSend = m.isBeatFrame || m.isSnareFrame || m.isDropFrame;
+        if (forceSend || nowMs - lastBroadcastMsRef.current >= 33) {
+          lastBroadcastMsRef.current = nowMs;
+          partySync.broadcastHostFrame({
+            t: Date.now(),
+            subBass: m.subBass,
+            bass: m.bass,
+            mid: m.mid,
+            high: m.high,
+            energy: m.energy,
+            beat: m.beat,
+            snare: m.snare,
+            buildup: m.buildup,
+            drop: m.drop,
+            beatPulse: m.isBeatFrame,
+            snarePulse: m.isSnareFrame,
+            dropPulse: m.isDropFrame,
+            bpm: m.bpm,
+            mode: cfg.mode,
+            profile: cfg.profile,
+            intensity: cfg.intensity,
+            gentleMode: cfg.gentleMode,
+            palette: paletteRef.current,
+            stageText: cfg.stageText,
+          });
+        }
+      }
+
+      return m;
+    },
+    [audioEngine, partySync],
+  );
+
   const handleStartMic = useCallback(async () => {
+    if (partyStatusRef.current.connectionMode === 'guest') return;
     setAudioError(null);
     const status = await audioEngine.startMic();
     setAudioSource(status.source);
@@ -201,6 +329,38 @@ export function App() {
     setAudioSource('none');
     setAudioError(null);
   }, [audioEngine]);
+
+  const handleStartPartyHost = useCallback(async () => {
+    await partySync.startHost();
+  }, [partySync]);
+
+  const handleJoinParty = useCallback(
+    async (code: string) => {
+      audioEngine.stop();
+      setAudioSource('none');
+      await partySync.joinAsGuest(code);
+    },
+    [audioEngine, partySync],
+  );
+
+  const handleLeaveParty = useCallback(async () => {
+    clearRoomFromUrl();
+    setPartyRole('sync');
+    await partySync.leave();
+  }, [partySync]);
+
+  const handleApplyProfile = useCallback((profileId: VibeProfile) => {
+    const found = VIBE_PROFILES.find((p) => p.id === profileId);
+    if (!found) return;
+    setConfig((prev) => ({
+      ...prev,
+      ...found.patch,
+      stageText:
+        profileId === 'club' && prev.stageText.primaryName.trim()
+          ? { ...prev.stageText, enabled: true }
+          : prev.stageText,
+    }));
+  }, []);
 
   const handleToggleWakeLock = useCallback(async () => {
     if (wakeLockActive) {
@@ -285,7 +445,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (e.key === 'h' || e.key === 'H') {
         setHudVisible((v) => !v);
@@ -293,8 +453,8 @@ export function App() {
         void handleToggleFullscreen();
       } else if (e.key === 'm' || e.key === 'M') {
         handleToggleMic();
-      } else if (e.key >= '1' && e.key <= '5') {
-        const modeMap: LightMode[] = ['aurora', 'zones', 'halo', 'pulse', 'lava'];
+      } else if (e.key >= '1' && e.key <= '6' && partyStatusRef.current.connectionMode !== 'guest') {
+        const modeMap: LightMode[] = ['lasers', 'matrix', 'tunnel', 'monolith', 'arena', 'aurora'];
         updateConfig({ mode: modeMap[parseInt(e.key, 10) - 1] });
       }
     };
@@ -304,18 +464,30 @@ export function App() {
 
   return (
     <main className="relative h-full w-full overflow-hidden select-none">
-      <LightCanvas
-        audioEngine={audioEngine}
+      <StageCanvas
+        sampleMetrics={sampleCanvasMetrics}
         palette={palette}
         config={config}
+        zoneRole={partyStatus.connectionMode === 'solo' ? 'sync' : partyRole}
+        peerSlot={partyStatus.peerSlot}
+        peerTotal={partyStatus.peerTotal}
         onMetricsSample={setMetrics}
         onCanvasTap={() => setHudVisible((v) => !v)}
+      />
+
+      <StageTypographyOverlay
+        config={config.stageText}
+        metrics={metrics}
+        palette={palette}
+        gentleMode={config.gentleMode}
+        hudVisible={hudVisible}
       />
 
       <NowPlayingCard
         track={track}
         palette={palette}
         audioSource={audioSource}
+        partyStatus={partyStatus}
         metrics={metrics}
         visible={hudVisible && config.showArtworkCard}
       />
@@ -324,6 +496,7 @@ export function App() {
         visible={hudVisible}
         audioSource={audioSource}
         config={config}
+        partyStatus={partyStatus}
         isFullscreen={isFullscreen}
         wakeLockActive={wakeLockActive}
         onToggleMic={handleToggleMic}
@@ -332,8 +505,8 @@ export function App() {
         onToggleWakeLock={() => void handleToggleWakeLock()}
         onToggleFullscreen={() => void handleToggleFullscreen()}
         onHideHud={() => setHudVisible(false)}
-        onOpenModal={() => {
-          setModalTab('audio');
+        onOpenModal={(tab = 'stage') => {
+          setModalTab(tab);
           setModalOpen(true);
         }}
       />
@@ -348,8 +521,15 @@ export function App() {
           metrics={metrics}
           config={config}
           onConfigChange={updateConfig}
+          onApplyProfile={handleApplyProfile}
           onStartMic={() => void handleStartMic()}
           onStopAudio={handleStopAudio}
+          partyStatus={partyStatus}
+          partyRole={partyRole}
+          onPartyRoleChange={setPartyRole}
+          onStartPartyHost={handleStartPartyHost}
+          onJoinParty={handleJoinParty}
+          onLeaveParty={handleLeaveParty}
           lastFmCreds={lastFmCreds}
           lastFmConnected={lastFmEnabled}
           lastFmError={lastFmError}

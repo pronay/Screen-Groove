@@ -1,16 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Check,
+  Copy,
   ExternalLink,
   Link2,
   Lock,
   Mic,
   Music,
   Palette,
+  QrCode,
   Radio,
   Search,
   ShieldCheck,
+  Sparkles,
+  Type,
   Unlock,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -19,11 +25,24 @@ import type {
   ColorPalette,
   LastFmCredentials,
   LightConfig,
+  PartyRole,
+  StageTextBehavior,
+  StageTextConfig,
+  StageTextPlacement,
+  StageTextStyle,
+  VibeProfile,
 } from '../types/music';
 import { PRESET_PALETTES, rgbToCss } from '../utils/colorExtractor';
+import { VIBE_PROFILES } from '../utils/vibeProfiles';
 import { searchTracksItunes, type SearchTrackResult } from '../services/musicSync';
+import {
+  generateQrDataUrl,
+  getRoomJoinUrl,
+  PARTY_ROLE_LABELS,
+  type PartyStatusSnapshot,
+} from '../services/partySync';
 
-export type ModalTab = 'audio' | 'lastfm' | 'link' | 'theme';
+export type ModalTab = 'stage' | 'party' | 'audio' | 'spotify' | 'theme';
 
 interface ConnectModalProps {
   open: boolean;
@@ -34,8 +53,15 @@ interface ConnectModalProps {
   metrics: AudioMetrics;
   config: LightConfig;
   onConfigChange: (patch: Partial<LightConfig>) => void;
+  onApplyProfile: (profile: VibeProfile) => void;
   onStartMic: () => void;
   onStopAudio: () => void;
+  partyStatus: PartyStatusSnapshot;
+  partyRole: PartyRole;
+  onPartyRoleChange: (role: PartyRole) => void;
+  onStartPartyHost: () => Promise<void>;
+  onJoinParty: (code: string) => Promise<void>;
+  onLeaveParty: () => Promise<void>;
   lastFmCreds: LastFmCredentials;
   lastFmConnected: boolean;
   lastFmError: string | null;
@@ -49,15 +75,22 @@ interface ConnectModalProps {
 
 export function ConnectModal({
   open,
-  initialTab = 'audio',
+  initialTab = 'stage',
   onClose,
   audioSource,
   audioError,
   metrics,
   config,
   onConfigChange,
+  onApplyProfile,
   onStartMic,
   onStopAudio,
+  partyStatus,
+  partyRole,
+  onPartyRoleChange,
+  onStartPartyHost,
+  onJoinParty,
+  onLeaveParty,
   lastFmCreds,
   lastFmConnected,
   lastFmError,
@@ -81,9 +114,32 @@ export function ConnectModal({
   const [searchResults, setSearchResults] = useState<SearchTrackResult[]>([]);
   const [searching, setSearching] = useState(false);
 
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [partyBusy, setPartyBusy] = useState(false);
+  const [partyLocalErr, setPartyLocalErr] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    if (partyStatus.connectionMode === 'host' && partyStatus.roomCode) {
+      const joinUrl = getRoomJoinUrl(partyStatus.roomCode);
+      void generateQrDataUrl(joinUrl).then(setQrDataUrl).catch(() => setQrDataUrl(''));
+    } else {
+      setQrDataUrl('');
+    }
+  }, [partyStatus.connectionMode, partyStatus.roomCode]);
+
   if (!open) return null;
 
   const isSecure = typeof window !== 'undefined' ? window.isSecureContext : true;
+  const isGuest = partyStatus.connectionMode === 'guest';
+  const isHost = partyStatus.connectionMode === 'host';
+
+  const updateStageText = (patch: Partial<StageTextConfig>) => {
+    onConfigChange({
+      stageText: { ...config.stageText, ...patch },
+    });
+  };
 
   const handleLoadLink = async () => {
     setLinkError(null);
@@ -115,28 +171,39 @@ export function ConnectModal({
     }
   };
 
+  const handleCopyInvite = async () => {
+    if (!partyStatus.roomCode) return;
+    try {
+      await navigator.clipboard.writeText(getRoomJoinUrl(partyStatus.roomCode));
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Clipboard blocked in non-focused context
+    }
+  };
+
   const tabs: Array<{ id: ModalTab; label: string }> = [
+    { id: 'stage', label: 'Stage & DJ' },
+    { id: 'party', label: 'Party Sync' },
     { id: 'audio', label: 'Audio & Mic' },
-    { id: 'lastfm', label: 'Spotify Free' },
-    { id: 'link', label: 'Link / Search' },
+    { id: 'spotify', label: 'Spotify' },
     { id: 'theme', label: 'Colors & Safety' },
   ];
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-[#10101a]/95 shadow-2xl sm:rounded-3xl"
+        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-[#0e0e18]/95 shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-white">Screen Groove Settings</h2>
+            <h2 className="text-base font-semibold text-white">Screen Groove Stage & Sync</h2>
             <p className="text-xs text-white/60">
-              Sync Spotify song colors and room beat detection
+              Home lounge, multi-device house party, or club DJ backdrop
             </p>
           </div>
           <button
@@ -149,7 +216,6 @@ export function ConnectModal({
           </button>
         </div>
 
-        {/* Tabs */}
         <div className="flex gap-1.5 overflow-x-auto border-b border-white/10 px-4 py-2.5">
           {tabs.map((item) => (
             <button
@@ -167,10 +233,352 @@ export function ConnectModal({
           ))}
         </div>
 
-        {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+          {tab === 'stage' && (
+            <div className="space-y-4">
+              {/* Vibe Profiles */}
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-white/80">
+                  <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
+                  Vibe Profiles
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {VIBE_PROFILES.map((vp) => {
+                    const active = config.profile === vp.id;
+                    return (
+                      <button
+                        key={vp.id}
+                        type="button"
+                        disabled={isGuest}
+                        onClick={() => onApplyProfile(vp.id)}
+                        className={`rounded-2xl border p-3 text-left transition ${
+                          active
+                            ? 'border-white bg-white/15'
+                            : 'border-white/10 bg-white/5 hover:bg-white/10'
+                        } ${isGuest ? 'opacity-60 cursor-not-allowed' : ''}`}
+                      >
+                        <div className="text-xs font-semibold text-white">{vp.label}</div>
+                        <div className="mt-1 text-[11px] leading-snug text-white/60">
+                          {vp.subtitle}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* DJ / Host Name & Message Overlay */}
+              <div className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Type className="h-4 w-4 text-sky-300" />
+                    DJ / Host Name & Stage Message
+                  </div>
+                  <input
+                    type="checkbox"
+                    disabled={isGuest}
+                    checked={config.stageText.enabled}
+                    onChange={(e) => updateStageText({ enabled: e.target.checked })}
+                    className="h-4 w-4 accent-fuchsia-400"
+                    aria-label="Enable DJ and Host stage text"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-white/65">
+                      DJ / Host Name
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isGuest}
+                      value={config.stageText.primaryName}
+                      onChange={(e) => updateStageText({ primaryName: e.target.value })}
+                      placeholder="e.g. DJ ARYA or ROHAN'S"
+                      className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-white/65">
+                      Venue / Tag (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isGuest}
+                      value={config.stageText.secondaryTag}
+                      onChange={(e) => updateStageText({ secondaryTag: e.target.value })}
+                      placeholder="e.g. CLUB NOVA · LIVE"
+                      className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] text-white/65">
+                    Custom Message / Shoutout
+                  </label>
+                  <input
+                    type="text"
+                    disabled={isGuest}
+                    value={config.stageText.message}
+                    onChange={(e) => updateStageText({ message: e.target.value })}
+                    placeholder="e.g. HANDS UP · WELCOME TO THE GROOVE"
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-white/65">Placement</label>
+                    <select
+                      disabled={isGuest}
+                      value={config.stageText.placement}
+                      onChange={(e) =>
+                        updateStageText({ placement: e.target.value as StageTextPlacement })
+                      }
+                      className="w-full rounded-xl border border-white/15 bg-black/60 px-2.5 py-2 text-xs text-white focus:outline-none"
+                    >
+                      <option value="center">Center Stage</option>
+                      <option value="top">Top Banner</option>
+                      <option value="bottom">Lower Third</option>
+                      <option value="auto">Auto Rotate</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] text-white/65">Animation</label>
+                    <select
+                      disabled={isGuest}
+                      value={config.stageText.behavior}
+                      onChange={(e) =>
+                        updateStageText({ behavior: e.target.value as StageTextBehavior })
+                      }
+                      className="w-full rounded-xl border border-white/15 bg-black/60 px-2.5 py-2 text-xs text-white focus:outline-none"
+                    >
+                      <option value="pulse">Beat Pulse</option>
+                      <option value="interval">Interval & Drop Reveal</option>
+                      <option value="steady">Steady Glow</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] text-white/65">Style</label>
+                    <select
+                      disabled={isGuest}
+                      value={config.stageText.style}
+                      onChange={(e) =>
+                        updateStageText({ style: e.target.value as StageTextStyle })
+                      }
+                      className="w-full rounded-xl border border-white/15 bg-black/60 px-2.5 py-2 text-xs text-white focus:outline-none"
+                    >
+                      <option value="brutalist">Brutalist Club</option>
+                      <option value="neon">Neon Glow</option>
+                      <option value="glass">Minimal Glass</option>
+                    </select>
+                  </div>
+                </div>
+
+                {config.stageText.behavior === 'interval' && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-white/75">Appear Every</span>
+                      <span className="font-mono text-white">
+                        {config.stageText.intervalSeconds}s (plus Drops)
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      disabled={isGuest}
+                      min={10}
+                      max={30}
+                      step={5}
+                      value={config.stageText.intervalSeconds}
+                      onChange={(e) =>
+                        updateStageText({ intervalSeconds: parseInt(e.target.value, 10) })
+                      }
+                      className="sg-range w-full"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'party' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-fuchsia-400/25 bg-fuchsia-500/10 p-3.5 text-xs leading-relaxed text-fuchsia-100">
+                <div className="mb-1 flex items-center gap-1.5 font-semibold text-fuchsia-300">
+                  <Users className="h-4 w-4" />
+                  Multi-Device House Party & Club Wall Sync
+                </div>
+                Sync multiple phones, laptops, and TVs together over WebRTC. Only the Host runs
+                the microphone — guest screens mirror the beat, drops, and colors automatically.
+              </div>
+
+              {(partyLocalErr || partyStatus.error) && (
+                <div className="flex items-start gap-2 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{partyLocalErr || partyStatus.error}</span>
+                </div>
+              )}
+
+              {partyStatus.connectionMode === 'solo' ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-4">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <QrCode className="h-4 w-4 text-fuchsia-300" />
+                      Host a Party Room
+                    </div>
+                    <p className="text-[11px] text-white/65">
+                      Create a room code and QR code for nearby phones or TVs to join.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={partyBusy}
+                      onClick={() => {
+                        setPartyLocalErr(null);
+                        setPartyBusy(true);
+                        void onStartPartyHost()
+                          .catch((err) =>
+                            setPartyLocalErr(
+                              err instanceof Error ? err.message : 'Could not host room.',
+                            ),
+                          )
+                          .finally(() => setPartyBusy(false));
+                      }}
+                      className="w-full rounded-xl bg-fuchsia-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-fuchsia-400 disabled:opacity-50 transition"
+                    >
+                      {partyBusy ? 'Starting Room...' : 'Start Party Room'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-4">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <Radio className="h-4 w-4 text-sky-300" />
+                      Join Existing Room
+                    </div>
+                    <input
+                      type="text"
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      placeholder="Code e.g. ABC-234"
+                      className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs font-mono uppercase text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={partyBusy || joinCodeInput.trim().length < 3}
+                      onClick={() => {
+                        setPartyLocalErr(null);
+                        setPartyBusy(true);
+                        void onJoinParty(joinCodeInput)
+                          .catch((err) =>
+                            setPartyLocalErr(
+                              err instanceof Error ? err.message : 'Could not join room.',
+                            ),
+                          )
+                          .finally(() => setPartyBusy(false));
+                      }}
+                      className="w-full rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black disabled:opacity-45 transition"
+                    >
+                      {partyBusy ? 'Connecting...' : 'Join Room'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 rounded-2xl border border-fuchsia-400/35 bg-white/5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-fuchsia-300">
+                        {isHost ? 'Hosting Party Room' : 'Synced to Party Room'}
+                      </div>
+                      <div className="mt-0.5 font-mono text-xl font-bold tracking-wider text-white">
+                        {partyStatus.roomCode}
+                      </div>
+                      <div className="text-[11px] text-white/65">
+                        {partyStatus.peerCount + 1} device
+                        {partyStatus.peerCount + 1 === 1 ? '' : 's'} connected
+                        {isGuest && partyStatus.latencyMs > 0
+                          ? ` · ${partyStatus.latencyMs} ms offset`
+                          : ''}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void onLeaveParty()}
+                      className="rounded-xl bg-white/10 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/20 transition"
+                    >
+                      {isHost ? 'End Room' : 'Leave Room'}
+                    </button>
+                  </div>
+
+                  {isHost && qrDataUrl && (
+                    <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-black/40 p-4 sm:flex-row">
+                      <img
+                        src={qrDataUrl}
+                        alt="Scan QR code to join Screen Groove party room"
+                        className="h-32 w-32 rounded-xl border border-white/15"
+                      />
+                      <div className="flex-1 space-y-2 text-center sm:text-left">
+                        <div className="text-xs font-semibold text-white">
+                          Scan with any phone camera to sync
+                        </div>
+                        <p className="text-[11px] text-white/65">
+                          Guests open the link and instantly match your beats, drops, and colors.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyInvite()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/25 transition"
+                        >
+                          {copiedLink ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          {copiedLink ? 'Invite Link Copied' : 'Copy Invite Link'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Spatial Role Selector for Multi-Screen Rooms */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-white/80">
+                      This Screen&apos;s Position / Fixture Role
+                    </label>
+                    <select
+                      value={partyRole}
+                      onChange={(e) => onPartyRoleChange(e.target.value as PartyRole)}
+                      className="w-full rounded-xl border border-white/15 bg-black/60 px-3 py-2.5 text-xs text-white focus:outline-none"
+                    >
+                      {(Object.keys(PARTY_ROLE_LABELS) as PartyRole[]).map((roleKey) => (
+                        <option key={roleKey} value={roleKey}>
+                          {PARTY_ROLE_LABELS[roleKey]}
+                        </option>
+                      ))}
+                    </select>
+                    {partyRole === 'chase' && (
+                      <div className="text-[11px] text-white/60">
+                        Assigned fixture slot #{partyStatus.peerSlot + 1} of{' '}
+                        {partyStatus.peerTotal} connected screens.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {tab === 'audio' && (
             <div className="space-y-4">
+              {isGuest && (
+                <div className="rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/10 p-3 text-xs text-fuchsia-100">
+                  Your screen is synced to the Host&apos;s audio right now. Leave the Party Room to
+                  use your own microphone.
+                </div>
+              )}
+
               {!isSecure && (
                 <div className="flex items-start gap-2.5 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -191,27 +599,29 @@ export function ConnectModal({
 
               <button
                 type="button"
+                disabled={isGuest}
                 onClick={audioSource === 'mic' ? onStopAudio : onStartMic}
                 className={`flex w-full items-center gap-3.5 rounded-2xl border p-4 text-left transition ${
                   audioSource === 'mic'
                     ? 'border-emerald-400/60 bg-emerald-500/15'
                     : 'border-white/10 bg-white/5 hover:bg-white/10'
-                }`}
+                } ${isGuest ? 'opacity-50 cursor-not-allowed' : ''}`}
               >
                 <div className="rounded-xl bg-emerald-400/20 p-2.5 text-emerald-300">
                   <Mic className="h-5 w-5" />
                 </div>
                 <div className="flex-1">
                   <div className="font-semibold text-white">
-                    {audioSource === 'mic' ? 'Microphone Listening — Tap to Stop' : 'Start Live Microphone'}
+                    {audioSource === 'mic'
+                      ? 'Microphone Listening — Tap to Stop'
+                      : 'Start Live Microphone'}
                   </div>
                   <div className="text-xs text-white/60">
-                    Reacts in real time to music playing from your phone or room speakers
+                    Detects kicks, snares, buildups, and drops from speakers or club PA
                   </div>
                 </div>
               </button>
 
-              {/* Tuning Sliders */}
               <div className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
                 {audioSource === 'mic' && (
                   <div className="space-y-1.5 pb-1">
@@ -235,7 +645,7 @@ export function ConnectModal({
                       />
                     </div>
                     <div className="text-[11px] text-white/55">
-                      Lights stay still when the bar is left of the yellow Noise Gate line.
+                      Lights stay calm when the bar is left of the yellow Noise Gate line.
                     </div>
                   </div>
                 )}
@@ -287,151 +697,39 @@ export function ConnectModal({
             </div>
           )}
 
-          {tab === 'lastfm' && (
+          {tab === 'spotify' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3.5 text-xs leading-relaxed text-emerald-100">
-                <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-emerald-300">
-                  <Radio className="h-4 w-4" />
-                  Automatic Spotify Free Sync via Last.fm
+              {/* Paste Link / Search */}
+              <div className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div className="text-xs font-semibold text-white">
+                  Instant Song / Playlist Color Sync
                 </div>
-                <p className="text-white/80">
-                  Link your Spotify account to a free <strong>Last.fm</strong> account so Screen
-                  Groove automatically picks up each song and its album cover colors:
-                </p>
-                <ol className="mt-2 list-inside list-decimal space-y-1 text-white/75">
-                  <li>
-                    Open{' '}
-                    <a
-                      href="https://www.last.fm/settings/applications"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-emerald-300 underline"
-                    >
-                      Last.fm Applications <ExternalLink className="h-3 w-3" />
-                    </a>{' '}
-                    and click <strong>Connect</strong> next to <em>Spotify Scrobbling</em>.
-                  </li>
-                  <li>
-                    Get a free API key at{' '}
-                    <a
-                      href="https://www.last.fm/api/account/create"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-emerald-300 underline"
-                    >
-                      last.fm/api/account/create <ExternalLink className="h-3 w-3" />
-                    </a>
-                    .
-                  </li>
-                  <li>Enter your username and API key below (saved locally in your browser).</li>
-                </ol>
-              </div>
-
-              {lastFmError && (
-                <div className="flex items-start gap-2 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{lastFmError}</span>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs text-white/70">Last.fm Username</label>
-                  <input
-                    type="text"
-                    value={lfmUser}
-                    onChange={(e) => setLfmUser(e.target.value)}
-                    placeholder="e.g. your_lastfm_name"
-                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-white/70">Last.fm API Key</label>
-                  <input
-                    type="password"
-                    value={lfmKey}
-                    onChange={(e) => setLfmKey(e.target.value)}
-                    placeholder="Paste 32-character Last.fm API key"
-                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-white/70">
-                    Check every {Math.round(lfmPoll / 1000)} seconds
-                  </label>
-                  <input
-                    type="range"
-                    min={4000}
-                    max={20000}
-                    step={2000}
-                    value={lfmPoll}
-                    onChange={(e) => setLfmPoll(parseInt(e.target.value, 10))}
-                    className="sg-range w-full"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onConnectLastFm({ username: lfmUser, apiKey: lfmKey, pollIntervalMs: lfmPoll })
-                  }
-                  className="flex-1 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-semibold text-black hover:bg-emerald-300 transition"
-                >
-                  {lastFmConnected ? 'Update & Re-Sync Now' : 'Start Live Spotify Sync'}
-                </button>
-                {lastFmConnected && (
-                  <button
-                    type="button"
-                    onClick={onDisconnectLastFm}
-                    className="rounded-xl bg-white/10 px-4 py-2.5 text-xs font-medium text-white hover:bg-white/20 transition"
-                  >
-                    Disconnect
-                  </button>
+                {linkError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{linkError}</span>
+                  </div>
                 )}
-              </div>
-            </div>
-          )}
 
-          {tab === 'link' && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 text-xs text-white/75">
-                On Spotify mobile, tap <em>Share → Copy Link</em> on any track, album, or playlist
-                and paste it here to extract its cover colors — or search any song below.
-              </div>
-
-              {linkError && (
-                <div className="flex items-start gap-2 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{linkError}</span>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <label className="block text-xs text-white/70">Paste Spotify Share Link</label>
                 <div className="flex gap-2">
                   <input
                     type="url"
                     value={spotifyLinkInput}
                     onChange={(e) => setSpotifyLinkInput(e.target.value)}
-                    placeholder="https://open.spotify.com/track/..."
-                    className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                    placeholder="Paste Spotify Share Link (open.spotify.com/...)"
+                    className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={linkLoading || !spotifyLinkInput.trim()}
                     onClick={() => void handleLoadLink()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black disabled:opacity-45"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-black disabled:opacity-45"
                   >
                     <Link2 className="h-3.5 w-3.5" />
-                    {linkLoading ? 'Loading...' : 'Sync'}
+                    {linkLoading ? '...' : 'Sync'}
                   </button>
                 </div>
-              </div>
 
-              <div className="space-y-2 pt-1">
-                <label className="block text-xs text-white/70">Or Search Song / Artist</label>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -440,14 +738,14 @@ export function ConnectModal({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void handleSearch();
                     }}
-                    placeholder="e.g. Blinding Lights The Weeknd"
-                    className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                    placeholder="Or search song / artist..."
+                    className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={searching || !searchQuery.trim()}
                     onClick={() => void handleSearch()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-45"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-45"
                   >
                     <Search className="h-3.5 w-3.5" />
                     {searching ? '...' : 'Search'}
@@ -455,23 +753,23 @@ export function ConnectModal({
                 </div>
 
                 {searchResults.length > 0 && (
-                  <div className="grid grid-cols-1 gap-2 pt-2">
+                  <div className="grid grid-cols-1 gap-2 pt-1">
                     {searchResults.map((item, index) => (
                       <button
                         key={`${item.title}-${index}`}
                         type="button"
                         onClick={() => void onSelectSearchResult(item)}
-                        className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/15 transition"
+                        className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/30 p-2 text-left hover:bg-white/10 transition"
                       >
                         {item.artworkUrl ? (
                           <img
                             src={item.artworkUrl}
                             alt={item.title}
-                            className="h-10 w-10 rounded-lg object-cover"
+                            className="h-9 w-9 rounded-lg object-cover"
                             crossOrigin="anonymous"
                           />
                         ) : (
-                          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10">
                             <Music className="h-4 w-4 text-white/60" />
                           </div>
                         )}
@@ -488,6 +786,95 @@ export function ConnectModal({
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* Automatic Last.fm Spotify Free Sync */}
+              <div className="space-y-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-4">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                  <Radio className="h-4 w-4" />
+                  Automatic Spotify Free Sync (via Last.fm)
+                </div>
+                <p className="text-[11px] leading-relaxed text-white/75">
+                  Connect Spotify in{' '}
+                  <a
+                    href="https://www.last.fm/settings/applications"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-0.5 text-emerald-300 underline"
+                  >
+                    Last.fm Applications <ExternalLink className="h-3 w-3" />
+                  </a>{' '}
+                  and generate a free key at{' '}
+                  <a
+                    href="https://www.last.fm/api/account/create"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-0.5 text-emerald-300 underline"
+                  >
+                    last.fm/api/account/create <ExternalLink className="h-3 w-3" />
+                  </a>
+                  .
+                </p>
+
+                {lastFmError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-400/30 bg-rose-500/15 p-2.5 text-xs text-rose-200">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{lastFmError}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={lfmUser}
+                    onChange={(e) => setLfmUser(e.target.value)}
+                    placeholder="Last.fm Username"
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={lfmKey}
+                    onChange={(e) => setLfmKey(e.target.value)}
+                    placeholder="Last.fm API Key"
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/40 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] text-white/70">
+                    Poll every {Math.round(lfmPoll / 1000)}s
+                  </label>
+                  <input
+                    type="range"
+                    min={4000}
+                    max={20000}
+                    step={2000}
+                    value={lfmPoll}
+                    onChange={(e) => setLfmPoll(parseInt(e.target.value, 10))}
+                    className="sg-range w-full"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onConnectLastFm({ username: lfmUser, apiKey: lfmKey, pollIntervalMs: lfmPoll })
+                    }
+                    className="flex-1 rounded-xl bg-emerald-400 px-3 py-2 text-xs font-semibold text-black hover:bg-emerald-300 transition"
+                  >
+                    {lastFmConnected ? 'Update & Re-Sync' : 'Start Auto Sync'}
+                  </button>
+                  {lastFmConnected && (
+                    <button
+                      type="button"
+                      onClick={onDisconnectLastFm}
+                      className="rounded-xl bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20"
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -519,7 +906,7 @@ export function ConnectModal({
               <div>
                 <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-white/75">
                   <Palette className="h-3.5 w-3.5" />
-                  Preset Room Palettes
+                  Preset Stage Palettes
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   {PRESET_PALETTES.map((preset) => {
@@ -558,7 +945,7 @@ export function ConnectModal({
                 </div>
 
                 <label className="flex items-center justify-between text-xs text-white/80">
-                  <span>Gentle Mode (smooth transitions, limits sharp beat flashes)</span>
+                  <span>Gentle Mode (limits sharp strobes and drop flashes)</span>
                   <input
                     type="checkbox"
                     checked={config.gentleMode}

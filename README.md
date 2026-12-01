@@ -1,15 +1,21 @@
-# Screen Groove — Spotify & Beat-Reactive Room Lights
+# Screen Groove — Club, House Party & Home Room Lights
 
-A pure-browser web app that turns your phone, tablet, laptop, or TV screen into a live beat-reactive ambient room light show synced to your Spotify music.
+Turn any phone, laptop, TV, or club screen into a GPU-powered, beat-reactive lighting rig synced to Spotify and multi-device party rooms.
 
 ## Features
 
-- **5 Room Lighting Modes:** `Aurora` (ambient room wash), `Zones` (4-corner smart light zones), `Halo` (64-band circular spectrum + beat shockwaves), `Pulse` (rhythmic stage beams), and `Lava` (fluid aurora curtains).
-- **Live Microphone Beat Engine:** Listens to music from your phone or room speakers with voice filters bypassed (`echoCancellation: false`), configurable **Silence / Noise Gate**, **Auto-Gain Leveling**, 64-band spectrum analysis, and real-time BPM detection.
-- **Spotify Free Color Sync (Zero Backend):**
-  1. **Automatic Sync via Last.fm (`Connect → Spotify Free`):** Link your Spotify account in Last.fm (`Settings → Applications → Spotify Scrobbling`) and enter your Last.fm username + free API key to automatically pull your playing song and extract its album cover colors.
-  2. **Spotify Share Link / Song Search (`Connect → Link / Search`):** Paste any Spotify share link (`open.spotify.com/...`) or search any song to extract its album cover palette immediately.
-- **Room Light Controls:** Tap anywhere to hide/show the UI (`H` on desktop), **Keep Awake** (Screen Wake Lock), **Gentle Mode** (limits rapid flashes), **Lock Current Colors**, and **Fullscreen**.
+- **6 WebGL2 Club & Festival Visual Modes:**
+  - **Lasers:** Volumetric stage haze, aerial RGB laser fans, horizontal laser sweeps, and buildup cages that burst wide on drops.
+  - **Matrix:** Resolume-style pixel-mapped LED matrix wall, snare strobe bar chases, and audience blinders.
+  - **Tunnel:** 3D raymarched geometric neon tunnel with bass zoom and chromatic RGB split on drops.
+  - **Monolith:** Stark brutalist industrial light pillars with high-contrast tension builds and color floods.
+  - **Arena:** Sweeping moving-head spot cones and truss blinder banks.
+  - **Aurora:** Fluid domain-warped lounge plasma wash for relaxed home listening.
+- **Musical Structure Detection:** Separates kicks, snares/claps, rising **Buildups**, and explosive **Drop** impacts in real time from your microphone.
+- **3 One-Tap Vibe Profiles:** `Home Lounge`, `House Party`, and `Club / DJ` presets.
+- **DJ / Host Stage Typography:** Display your DJ name, Host name, venue tag, and custom shoutout message (`Center Stage`, `Top Banner`, `Lower Third`, or `Auto Rotate`) with `Steady Glow`, `Beat Pulse`, or `Interval & Drop Reveal` animations.
+- **Serverless Multi-Device Party Sync (WebRTC + QR Code):** Host starts a room and shows a scannable QR code; guest phones & TVs scan to sync lights with zero local microphone needed and optional spatial roles (`Full Sync`, `Left`, `Right`, `Fixture Chase`).
+- **Spotify Free Color Sync:** Automatic track + album color sync via **Last.fm** scrobbling, or instant **Spotify Share Link / Song Search**.
 
 ## Run Locally
 
@@ -18,17 +24,12 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` on your PC.
-
-### Running Microphone Mode on Your Phone
-Mobile browsers require **HTTPS** to grant microphone access. Run the HTTPS dev server on your PC and open the `https://<your-pc-ip>:5173` URL shown in the terminal on your phone:
+For mobile microphone access on local Wi-Fi (HTTPS required by phone browsers):
 
 ```bash
 npm run dev:https
 ```
 
-Or build the static `dist/` folder and deploy to any HTTPS static host (Vercel, Netlify, Cloudflare Pages, or GitHub Pages):
+## Live Hosting (GitHub Pages)
 
-```bash
-npm run build
-```
+Push to `main` to trigger `.github/workflows/deploy.yml` and publish to GitHub Pages over HTTPS.

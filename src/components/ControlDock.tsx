@@ -4,15 +4,19 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Radio,
   SlidersHorizontal,
   Sun,
+  Users,
 } from 'lucide-react';
 import type { AudioSourceType, LightConfig, LightMode } from '../types/music';
+import type { PartyStatusSnapshot } from '../services/partySync';
 
 interface ControlDockProps {
   visible: boolean;
   audioSource: AudioSourceType;
   config: LightConfig;
+  partyStatus: PartyStatusSnapshot;
   isFullscreen: boolean;
   wakeLockActive: boolean;
   onToggleMic: () => void;
@@ -21,21 +25,23 @@ interface ControlDockProps {
   onToggleWakeLock: () => void;
   onToggleFullscreen: () => void;
   onHideHud: () => void;
-  onOpenModal: () => void;
+  onOpenModal: (tab?: 'audio' | 'party' | 'stage' | 'spotify' | 'theme') => void;
 }
 
 const MODES: Array<{ id: LightMode; label: string }> = [
+  { id: 'lasers', label: 'Lasers' },
+  { id: 'matrix', label: 'Matrix' },
+  { id: 'tunnel', label: 'Tunnel' },
+  { id: 'monolith', label: 'Monolith' },
+  { id: 'arena', label: 'Arena' },
   { id: 'aurora', label: 'Aurora' },
-  { id: 'zones', label: 'Zones' },
-  { id: 'halo', label: 'Halo' },
-  { id: 'pulse', label: 'Pulse' },
-  { id: 'lava', label: 'Lava' },
 ];
 
 export function ControlDock({
   visible,
   audioSource,
   config,
+  partyStatus,
   isFullscreen,
   wakeLockActive,
   onToggleMic,
@@ -57,13 +63,15 @@ export function ControlDock({
   }
 
   const isMicActive = audioSource === 'mic';
+  const isGuest = partyStatus.connectionMode === 'guest';
+  const isHost = partyStatus.connectionMode === 'host';
 
   return (
     <div
-      className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex w-[min(95vw,600px)] -translate-x-1/2 flex-col gap-2.5 rounded-3xl border border-white/15 bg-black/50 p-3 backdrop-blur-2xl shadow-2xl sm:bottom-6 sm:p-3.5"
+      className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex w-[min(95vw,660px)] -translate-x-1/2 flex-col gap-2.5 rounded-3xl border border-white/15 bg-black/55 p-3 backdrop-blur-2xl shadow-2xl sm:bottom-6 sm:p-3.5"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Top Row: Light Modes + Desktop Brightness */}
+      {/* Top Row: Stage Modes + Desktop Brightness */}
       <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
         <div className="flex items-center gap-1.5">
           {MODES.map((m) => {
@@ -72,12 +80,13 @@ export function ControlDock({
               <button
                 key={m.id}
                 type="button"
+                disabled={isGuest}
                 onClick={() => onModeChange(m.id)}
                 className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition ${
                   active
                     ? 'bg-white text-black shadow-md'
                     : 'bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
-                }`}
+                } ${isGuest ? 'opacity-60 cursor-not-allowed' : ''}`}
               >
                 {m.label}
               </button>
@@ -100,20 +109,44 @@ export function ControlDock({
         </div>
       </div>
 
-      {/* Bottom Row: Live Mic + Display Controls */}
+      {/* Bottom Row: Audio / Party Status + Display Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onToggleMic}
-          className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
-            isMicActive
-              ? 'bg-emerald-400 text-black shadow-[0_0_20px_rgba(52,211,153,0.45)]'
-              : 'bg-white text-black hover:bg-white/90'
-          }`}
-        >
-          {isMicActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-          {isMicActive ? 'Mic Live' : 'Start Mic'}
-        </button>
+        <div className="flex items-center gap-2">
+          {isGuest ? (
+            <button
+              type="button"
+              onClick={() => onOpenModal('party')}
+              className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/25 border border-fuchsia-400/45 px-3.5 py-2 text-xs font-semibold text-fuchsia-100 hover:bg-fuchsia-500/35 transition"
+            >
+              <Radio className="h-3.5 w-3.5 text-fuchsia-300 animate-pulse" />
+              Party Synced{partyStatus.latencyMs > 0 ? ` (${partyStatus.latencyMs}ms)` : ''}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleMic}
+              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
+                isMicActive
+                  ? 'bg-emerald-400 text-black shadow-[0_0_20px_rgba(52,211,153,0.45)]'
+                  : 'bg-white text-black hover:bg-white/90'
+              }`}
+            >
+              {isMicActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+              {isMicActive ? 'Mic Live' : 'Start Mic'}
+            </button>
+          )}
+
+          {isHost && (
+            <button
+              type="button"
+              onClick={() => onOpenModal('party')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/35 bg-fuchsia-500/20 px-3 py-2 text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500/30 transition"
+            >
+              <Users className="h-3.5 w-3.5 text-fuchsia-300" />
+              {partyStatus.roomCode} · {partyStatus.peerCount + 1}
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-1.5">
           <button
@@ -151,11 +184,11 @@ export function ControlDock({
 
           <button
             type="button"
-            onClick={onOpenModal}
+            onClick={() => onOpenModal('stage')}
             className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/25 transition"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            Connect
+            Stage & Sync
           </button>
         </div>
       </div>

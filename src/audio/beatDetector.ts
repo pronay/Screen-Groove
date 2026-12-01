@@ -15,8 +15,14 @@ export class BeatDetector {
 
   private prevBins: Float32Array;
   private fluxHistory: number[] = [];
+  private snareFluxHistory: number[] = [];
+  private lowHistory: number[] = [];
+  private upperHistory: number[] = [];
   private beatTimestamps: number[] = [];
+  private snareTimestamps: number[] = [];
   private lastBeatMs = -Infinity;
+  private lastSnareMs = -Infinity;
+  private lastDropMs = -Infinity;
 
   private rollingPeak = 0.34;
   private smoothSubBass = 0;
@@ -24,6 +30,10 @@ export class BeatDetector {
   private smoothMid = 0;
   private smoothHigh = 0;
   private beatEnvelope = 0;
+  private snareEnvelope = 0;
+  private buildupEnvelope = 0;
+  private peakRecentBuildup = 0;
+  private dropEnvelope = 0;
   private currentBpm = 0;
   private spectrumBands = new Float32Array(64);
 
@@ -46,14 +56,24 @@ export class BeatDetector {
   public reset(): void {
     this.prevBins.fill(0);
     this.fluxHistory = [];
+    this.snareFluxHistory = [];
+    this.lowHistory = [];
+    this.upperHistory = [];
     this.beatTimestamps = [];
+    this.snareTimestamps = [];
     this.lastBeatMs = -Infinity;
+    this.lastSnareMs = -Infinity;
+    this.lastDropMs = -Infinity;
     this.rollingPeak = 0.34;
     this.smoothSubBass = 0;
     this.smoothBass = 0;
     this.smoothMid = 0;
     this.smoothHigh = 0;
     this.beatEnvelope = 0;
+    this.snareEnvelope = 0;
+    this.buildupEnvelope = 0;
+    this.peakRecentBuildup = 0;
+    this.dropEnvelope = 0;
     this.currentBpm = 0;
     this.spectrumBands.fill(0);
   }
@@ -77,6 +97,22 @@ export class BeatDetector {
     return count > 0 ? sum / count : 0;
   }
 
+  private computeStats(values: number[]): { mean: number; stdDev: number } {
+    if (values.length === 0) return { mean: 0, stdDev: 0 };
+    let mean = 0;
+    for (let i = 0; i < values.length; i += 1) {
+      mean += values[i];
+    }
+    mean /= values.length;
+
+    let variance = 0;
+    for (let i = 0; i < values.length; i += 1) {
+      const delta = values[i] - mean;
+      variance += delta * delta;
+    }
+    return { mean, stdDev: Math.sqrt(variance / values.length) };
+  }
+
   public process(
     bins: Uint8Array,
     nowMs: number,
@@ -91,7 +127,6 @@ export class BeatDetector {
     const rawPeak = Math.max(rawSub, rawBass, rawMid * 0.9, rawHigh * 0.8);
     const isSignalPresent = rawPeak > noiseGate;
 
-    // Never let auto-gain amplify background silence down to extreme gain multipliers.
     if (autoGain) {
       if (rawPeak > this.rollingPeak) {
         this.rollingPeak = this.rollingPeak * 0.65 + rawPeak * 0.35;
@@ -130,45 +165,48 @@ export class BeatDetector {
     this.smoothMid = smooth(this.smoothMid, targetMid);
     this.smoothHigh = smooth(this.smoothHigh, targetHigh);
 
-    // Low-end spectral flux detects rhythmic kick/bass transients accurately.
+    // Low-end spectral flux (28-300 Hz) for kick/bass beat detection
     const lowStart = this.hzToBin(28);
     const lowEnd = Math.max(lowStart + 1, this.hzToBin(300));
     let lowFlux = 0;
     for (let i = lowStart; i <= lowEnd; i += 1) {
       const val = bins[i] / 255;
       const diff = val - this.prevBins[i];
-      if (diff > 0) {
-        lowFlux += diff;
-      }
+      if (diff > 0) lowFlux += diff;
       this.prevBins[i] = val;
     }
     lowFlux /= lowEnd - lowStart + 1;
 
-    // Also update prevBins for upper frequencies if bin count aligns.
+    // Upper-mid spectral flux (450-3800 Hz) for snare/clap transients
+    const snareStart = this.hzToBin(450);
+    const snareEnd = Math.max(snareStart + 1, this.hzToBin(3800));
+    let snareFlux = 0;
     for (let i = lowEnd + 1; i < Math.min(bins.length, this.prevBins.length); i += 1) {
-      this.prevBins[i] = bins[i] / 255;
+      const val = bins[i] / 255;
+      if (i >= snareStart && i <= snareEnd) {
+        const diff = val - this.prevBins[i];
+        if (diff > 0) snareFlux += diff;
+      }
+      this.prevBins[i] = val;
     }
+    snareFlux /= snareEnd - snareStart + 1;
 
     this.fluxHistory.push(lowFlux);
-    if (this.fluxHistory.length > this.historySize) {
-      this.fluxHistory.shift();
-    }
+    if (this.fluxHistory.length > this.historySize) this.fluxHistory.shift();
 
-    let mean = 0;
-    for (let i = 0; i < this.fluxHistory.length; i += 1) {
-      mean += this.fluxHistory[i];
-    }
-    mean /= Math.max(1, this.fluxHistory.length);
+    this.snareFluxHistory.push(snareFlux);
+    if (this.snareFluxHistory.length > this.historySize) this.snareFluxHistory.shift();
 
-    let variance = 0;
-    for (let i = 0; i < this.fluxHistory.length; i += 1) {
-      const delta = this.fluxHistory[i] - mean;
-      variance += delta * delta;
-    }
-    const stdDev = Math.sqrt(variance / Math.max(1, this.fluxHistory.length));
+    const lowRaw = (rawSub + rawBass) * 0.5;
+    const upperRaw = (rawMid + rawHigh) * 0.5;
+    this.lowHistory.push(lowRaw);
+    if (this.lowHistory.length > 96) this.lowHistory.shift();
+    this.upperHistory.push(upperRaw);
+    if (this.upperHistory.length > 96) this.upperHistory.shift();
 
+    const lowStats = this.computeStats(this.fluxHistory);
     const sensitivityOffset = Math.max(0.95, 2.05 - (sensitivity - 1) * 0.45);
-    const threshold = mean + stdDev * sensitivityOffset;
+    const threshold = lowStats.mean + lowStats.stdDev * sensitivityOffset;
     const minFluxFloor = 0.042 / Math.max(0.5, sensitivity);
     const minLowEnergyFloor = Math.max(noiseGate + 0.06, 0.14);
 
@@ -193,6 +231,66 @@ export class BeatDetector {
       }
     }
 
+    // Snare / clap detection
+    const snareStats = this.computeStats(this.snareFluxHistory);
+    const snareThreshold = snareStats.mean + snareStats.stdDev * Math.max(0.9, sensitivityOffset * 0.95);
+    const minSnareFlux = 0.032 / Math.max(0.5, sensitivity);
+    const isSnareFrame =
+      isSignalPresent &&
+      rawMid > Math.max(noiseGate + 0.04, 0.11) &&
+      this.snareFluxHistory.length >= 6 &&
+      snareFlux > snareThreshold &&
+      snareFlux > minSnareFlux &&
+      nowMs - this.lastSnareMs >= 180;
+
+    if (isSnareFrame) {
+      this.lastSnareMs = nowMs;
+      this.snareEnvelope = 1;
+      this.snareTimestamps.push(nowMs);
+      if (this.snareTimestamps.length > 16) this.snareTimestamps.shift();
+    } else {
+      this.snareEnvelope = Math.max(0, this.snareEnvelope * (gentleMode ? 0.9 : 0.84));
+      if (this.snareEnvelope < 0.01) this.snareEnvelope = 0;
+    }
+
+    // Buildup & drop intelligence
+    const { mean: lowMean } = this.computeStats(this.lowHistory);
+    const { mean: upperMean } = this.computeStats(this.upperHistory);
+    const recentSnareCount = this.snareTimestamps.filter((t) => nowMs - t < 1300).length;
+
+    const isTensionFrame =
+      isSignalPresent &&
+      this.lowHistory.length >= 16 &&
+      ((upperRaw > Math.max(0.14, upperMean * 1.15) && lowRaw < Math.max(0.16, lowMean * 0.88)) ||
+        (recentSnareCount >= 4 && upperRaw > lowRaw * 1.15));
+
+    if (isTensionFrame) {
+      this.buildupEnvelope = Math.min(1, this.buildupEnvelope + 0.045);
+      this.peakRecentBuildup = Math.max(this.peakRecentBuildup, this.buildupEnvelope);
+    } else {
+      this.buildupEnvelope = Math.max(0, this.buildupEnvelope * 0.94);
+      if (this.buildupEnvelope < 0.01) this.buildupEnvelope = 0;
+      this.peakRecentBuildup = Math.max(0, this.peakRecentBuildup * 0.975);
+      if (this.peakRecentBuildup < 0.02) this.peakRecentBuildup = 0;
+    }
+
+    const dropReady = nowMs - this.lastDropMs >= 4500;
+    const isDropFrame =
+      isBeatFrame &&
+      dropReady &&
+      ((this.peakRecentBuildup >= 0.3 && Math.max(rawSub, rawBass) > 0.28) ||
+        (this.lowHistory.length >= 24 && lowMean < 0.22 && lowRaw > Math.max(0.42, lowMean * 1.8)));
+
+    if (isDropFrame) {
+      this.lastDropMs = nowMs;
+      this.dropEnvelope = 1;
+      this.buildupEnvelope = 0;
+      this.peakRecentBuildup = 0;
+    } else {
+      this.dropEnvelope = Math.max(0, this.dropEnvelope * (gentleMode ? 0.94 : 0.962));
+      if (this.dropEnvelope < 0.01) this.dropEnvelope = 0;
+    }
+
     this.updateLogSpectrum(bins, gain, noiseGate, isSignalPresent);
 
     const energy = Math.min(
@@ -207,7 +305,12 @@ export class BeatDetector {
       high: this.smoothHigh,
       energy,
       beat: this.beatEnvelope,
+      snare: this.snareEnvelope,
+      buildup: this.buildupEnvelope,
+      drop: this.dropEnvelope,
       isBeatFrame,
+      isSnareFrame,
+      isDropFrame,
       bpm: this.currentBpm,
       spectrum: this.spectrumBands,
       peakLevel: Math.min(1, rawPeak),
@@ -272,7 +375,12 @@ export function createSilentMetrics(): AudioMetrics {
     high: 0,
     energy: 0,
     beat: 0,
+    snare: 0,
+    buildup: 0,
+    drop: 0,
     isBeatFrame: false,
+    isSnareFrame: false,
+    isDropFrame: false,
     bpm: 0,
     spectrum: new Float32Array(64),
     peakLevel: 0,

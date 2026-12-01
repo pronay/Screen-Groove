@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 
 export default defineConfig(({ mode }) => ({
+  base: './',
   plugins: [
     react(),
     tailwindcss(),

@@ -14,7 +14,28 @@ export interface ColorPalette {
   highlight: RgbColor;
 }
 
-export type LightMode = 'aurora' | 'zones' | 'halo' | 'pulse' | 'lava';
+export type LightMode = 'lasers' | 'matrix' | 'tunnel' | 'monolith' | 'arena' | 'aurora';
+
+export type VibeProfile = 'home' | 'party' | 'club';
+
+export type PartyRole = 'sync' | 'left' | 'right' | 'chase';
+
+export type StageTextPlacement = 'center' | 'top' | 'bottom' | 'auto';
+
+export type StageTextBehavior = 'steady' | 'pulse' | 'interval';
+
+export type StageTextStyle = 'brutalist' | 'neon' | 'glass';
+
+export interface StageTextConfig {
+  enabled: boolean;
+  primaryName: string;
+  secondaryTag: string;
+  message: string;
+  placement: StageTextPlacement;
+  behavior: StageTextBehavior;
+  intervalSeconds: number;
+  style: StageTextStyle;
+}
 
 export type AudioSourceType = 'none' | 'mic';
 
@@ -38,13 +59,19 @@ export interface AudioMetrics {
   high: number;
   energy: number;
   beat: number;
+  snare: number;
+  buildup: number;
+  drop: number;
   isBeatFrame: boolean;
+  isSnareFrame: boolean;
+  isDropFrame: boolean;
   bpm: number;
   spectrum: Float32Array;
   peakLevel: number;
 }
 
 export interface LightConfig {
+  profile: VibeProfile;
   mode: LightMode;
   sensitivity: number;
   noiseGate: number;
@@ -53,6 +80,7 @@ export interface LightConfig {
   gentleMode: boolean;
   paletteLocked: boolean;
   showArtworkCard: boolean;
+  stageText: StageTextConfig;
 }
 
 export interface LastFmCredentials {
