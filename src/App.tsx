@@ -44,7 +44,7 @@ const DEFAULT_CONFIG: LightConfig = {
   autoCycle: 'off',
   sharpness: 0.92,
   sensitivity: 1.2,
-  noiseGate: 0.08,
+  noiseGate: 0.1,
   intensity: 0.95,
   autoGain: true,
   gentleMode: false,

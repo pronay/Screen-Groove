@@ -244,7 +244,13 @@ export function StageCanvas({
 
       const beatPower = cfg.gentleMode ? metrics.beat * 0.55 : metrics.beat;
       const dropPower = cfg.gentleMode ? metrics.drop * 0.45 : metrics.drop;
-      phase += dt * (0.22 + metrics.energy * 2.2 + beatPower * 0.85 + metrics.buildup * 1.4 + dropPower * 1.1);
+      const audioMotion =
+        metrics.energy * 2.4 +
+        beatPower * 0.95 +
+        metrics.snare * 0.45 +
+        metrics.buildup * 1.6 +
+        dropPower * 1.2;
+      phase += dt * audioMotion;
 
       if (metrics.isBeatFrame) beatCount += 1;
       if (metrics.isSnareFrame) snareCount += 1;

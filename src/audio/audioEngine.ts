@@ -31,8 +31,8 @@ export class AudioEngine {
     if (!this.analyser) {
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.analyser.minDecibels = -76;
-      this.analyser.maxDecibels = -16;
+      this.analyser.minDecibels = -68;
+      this.analyser.maxDecibels = -12;
       this.analyser.smoothingTimeConstant = 0.68;
       this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
     }

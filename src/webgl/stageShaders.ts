@@ -420,9 +420,9 @@ vec3 renderEffect(vec2 p, vec2 uv) {
   for (int w = 0; w < 3; w++) {
     float fw = float(w);
     float freq = 3.5 + fw * 3.2;
-    float amp = (0.14 + uBass * 0.22 + specLow * 0.25) * (1.0 - fw * 0.22);
+    float amp = (uBass * 0.34 + specLow * 0.28 + uEnergy * 0.14) * (1.0 - fw * 0.22);
     float y = sin(p.x * freq + uTime * (2.6 + fw * 1.1) + fw * 1.6) * amp
-            + cos(p.x * (freq * 2.1) - uTime * 3.4) * (0.04 + uHigh * 0.09 + specHigh * 0.12);
+            + cos(p.x * (freq * 2.1) - uTime * 3.4) * (uHigh * 0.12 + specHigh * 0.14);
     float d = abs(p.y - y);
     vec3 wCol = w == 0 ? uPrimary : w == 1 ? uSecondary : uTertiary;
     col += crispVector(d, 0.0032 - fw * 0.0006, mix(wCol, uHighlight, 0.45), wCol, 0.55);
