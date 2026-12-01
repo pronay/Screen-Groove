@@ -24,7 +24,6 @@ import type {
   ColorPalette,
   LastFmCredentials,
   LightConfig,
-  LightMode,
   PartyRole,
   TrackInfo,
   VibeProfile,
@@ -34,7 +33,7 @@ import {
   PRESET_PALETTES,
   seedPaletteFromString,
 } from './utils/colorExtractor';
-import { VIBE_PROFILES } from './utils/vibeProfiles';
+import { EFFECTS_LIBRARY, VIBE_PROFILES } from './utils/vibeProfiles';
 
 const CONFIG_STORAGE_KEY = 'screengroove_v2_config';
 const LASTFM_STORAGE_KEY = 'screengroove_lastfm';
@@ -42,6 +41,8 @@ const LASTFM_STORAGE_KEY = 'screengroove_lastfm';
 const DEFAULT_CONFIG: LightConfig = {
   profile: 'party',
   mode: 'lasers',
+  autoCycle: 'off',
+  sharpness: 0.92,
   sensitivity: 1.2,
   noiseGate: 0.08,
   intensity: 0.95,
@@ -162,6 +163,7 @@ export function App() {
           ...prev,
           mode: pkt.mode,
           profile: pkt.profile,
+          sharpness: pkt.sharpness ?? prev.sharpness,
           gentleMode: pkt.gentleMode,
           stageText: pkt.stageText,
         }));
@@ -272,6 +274,10 @@ export function App() {
         const forceSend = m.isBeatFrame || m.isSnareFrame || m.isDropFrame;
         if (forceSend || nowMs - lastBroadcastMsRef.current >= 33) {
           lastBroadcastMsRef.current = nowMs;
+          const compressedSpec: number[] = [];
+          for (let i = 0; i < 32; i += 1) {
+            compressedSpec.push(Math.round((m.spectrum[i * 2] ?? 0) * 100));
+          }
           partySync.broadcastHostFrame({
             t: Date.now(),
             subBass: m.subBass,
@@ -287,8 +293,10 @@ export function App() {
             snarePulse: m.isSnareFrame,
             dropPulse: m.isDropFrame,
             bpm: m.bpm,
+            spec: compressedSpec,
             mode: cfg.mode,
             profile: cfg.profile,
+            sharpness: cfg.sharpness,
             intensity: cfg.intensity,
             gentleMode: cfg.gentleMode,
             palette: paletteRef.current,
@@ -442,6 +450,31 @@ export function App() {
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const stepEffectMode = useCallback((delta = 1) => {
+    setConfig((prev) => {
+      const idx = EFFECTS_LIBRARY.findIndex((fx) => fx.id === prev.mode);
+      const nextIdx = (idx + delta + EFFECTS_LIBRARY.length) % EFFECTS_LIBRARY.length;
+      return { ...prev, mode: EFFECTS_LIBRARY[nextIdx].id };
+    });
+  }, []);
+
+  // Auto-cycle FX on 30s timer
+  useEffect(() => {
+    if (partyStatus.connectionMode === 'guest' || config.autoCycle !== '30s') return;
+    const id = window.setInterval(() => stepEffectMode(1), 30_000);
+    return () => window.clearInterval(id);
+  }, [partyStatus.connectionMode, config.autoCycle, stepEffectMode]);
+
+  // Auto-cycle FX on musical Drop impacts
+  const lastAutoDropRef = useRef(0);
+  useEffect(() => {
+    if (partyStatus.connectionMode === 'guest' || config.autoCycle !== 'drops') return;
+    if (metrics.isDropFrame && Date.now() - lastAutoDropRef.current > 4500) {
+      lastAutoDropRef.current = Date.now();
+      stepEffectMode(1);
+    }
+  }, [partyStatus.connectionMode, config.autoCycle, metrics.isDropFrame, stepEffectMode]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -453,14 +486,21 @@ export function App() {
         void handleToggleFullscreen();
       } else if (e.key === 'm' || e.key === 'M') {
         handleToggleMic();
-      } else if (e.key >= '1' && e.key <= '6' && partyStatusRef.current.connectionMode !== 'guest') {
-        const modeMap: LightMode[] = ['lasers', 'matrix', 'tunnel', 'monolith', 'arena', 'aurora'];
-        updateConfig({ mode: modeMap[parseInt(e.key, 10) - 1] });
+      } else if (
+        (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+        partyStatusRef.current.connectionMode !== 'guest'
+      ) {
+        stepEffectMode(e.key === 'ArrowRight' ? 1 : -1);
+      } else if (e.key >= '1' && e.key <= '9' && partyStatusRef.current.connectionMode !== 'guest') {
+        const idx = parseInt(e.key, 10) - 1;
+        if (EFFECTS_LIBRARY[idx]) {
+          updateConfig({ mode: EFFECTS_LIBRARY[idx].id });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleFullscreen, handleToggleMic, updateConfig]);
+  }, [handleToggleFullscreen, handleToggleMic, stepEffectMode, updateConfig]);
 
   return (
     <main className="relative h-full w-full overflow-hidden select-none">
@@ -501,11 +541,16 @@ export function App() {
         wakeLockActive={wakeLockActive}
         onToggleMic={handleToggleMic}
         onModeChange={(mode) => updateConfig({ mode })}
+        onCycleAutoMode={() => {
+          const order: Array<LightConfig['autoCycle']> = ['off', 'drops', '30s'];
+          const next = order[(order.indexOf(config.autoCycle) + 1) % order.length];
+          updateConfig({ autoCycle: next });
+        }}
         onIntensityChange={(intensity) => updateConfig({ intensity })}
         onToggleWakeLock={() => void handleToggleWakeLock()}
         onToggleFullscreen={() => void handleToggleFullscreen()}
         onHideHud={() => setHudVisible(false)}
-        onOpenModal={(tab = 'stage') => {
+        onOpenModal={(tab = 'effects') => {
           setModalTab(tab);
           setModalOpen(true);
         }}

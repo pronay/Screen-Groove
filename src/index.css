@@ -61,3 +61,12 @@ input[type="range"].sg-range::-moz-range-thumb {
 .animate-slow-spin {
   animation: slow-spin 22s linear infinite;
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

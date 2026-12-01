@@ -22,6 +22,7 @@ import {
 import type {
   AudioMetrics,
   AudioSourceType,
+  AutoCycleSetting,
   ColorPalette,
   LastFmCredentials,
   LightConfig,
@@ -33,7 +34,7 @@ import type {
   VibeProfile,
 } from '../types/music';
 import { PRESET_PALETTES, rgbToCss } from '../utils/colorExtractor';
-import { VIBE_PROFILES } from '../utils/vibeProfiles';
+import { EFFECT_CATEGORIES, EFFECTS_LIBRARY, VIBE_PROFILES } from '../utils/vibeProfiles';
 import { searchTracksItunes, type SearchTrackResult } from '../services/musicSync';
 import {
   generateQrDataUrl,
@@ -42,7 +43,7 @@ import {
   type PartyStatusSnapshot,
 } from '../services/partySync';
 
-export type ModalTab = 'stage' | 'party' | 'audio' | 'spotify' | 'theme';
+export type ModalTab = 'effects' | 'stage' | 'party' | 'audio' | 'spotify' | 'theme';
 
 interface ConnectModalProps {
   open: boolean;
@@ -183,6 +184,7 @@ export function ConnectModal({
   };
 
   const tabs: Array<{ id: ModalTab; label: string }> = [
+    { id: 'effects', label: 'Effects (14)' },
     { id: 'stage', label: 'Stage & DJ' },
     { id: 'party', label: 'Party Sync' },
     { id: 'audio', label: 'Audio & Mic' },
@@ -199,7 +201,7 @@ export function ConnectModal({
         className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-[#0e0e18]/95 shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-white">Screen Groove Stage & Sync</h2>
             <p className="text-xs text-white/60">
@@ -216,7 +218,7 @@ export function ConnectModal({
           </button>
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto border-b border-white/10 px-4 py-2.5">
+        <div className="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/10 px-4 py-2.5">
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -233,7 +235,93 @@ export function ConnectModal({
           ))}
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+          {tab === 'effects' && (
+            <div className="space-y-4">
+              {/* Sharpness & Auto-Cycle Controls */}
+              <div className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs">
+                    <span className="font-medium text-white/85">
+                      Edge Sharpness (Vector Crisp ↔ Club Haze)
+                    </span>
+                    <span className="font-mono text-white">
+                      {Math.round(config.sharpness * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={1}
+                    step={0.05}
+                    value={config.sharpness}
+                    onChange={(e) => onConfigChange({ sharpness: parseFloat(e.target.value) })}
+                    className="sg-range w-full"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-xs text-white/80">Auto-Cycle Effects</span>
+                  <div className="flex gap-1.5">
+                    {(['off', 'drops', '30s'] as AutoCycleSetting[]).map((setting) => (
+                      <button
+                        key={setting}
+                        type="button"
+                        disabled={isGuest}
+                        onClick={() => onConfigChange({ autoCycle: setting })}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                          config.autoCycle === setting
+                            ? 'bg-sky-400 text-black'
+                            : 'bg-white/10 text-white/75 hover:bg-white/20'
+                        } ${isGuest ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      >
+                        {setting === 'off' ? 'Manual' : setting === 'drops' ? 'On Drops' : 'Every 30s'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {EFFECT_CATEGORIES.map((cat) => (
+                <div key={cat.id} className="space-y-2">
+                  <div className="text-xs font-semibold tracking-wide text-white/75 uppercase">
+                    {cat.label}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {EFFECTS_LIBRARY.filter((fx) => fx.category === cat.id).map((fx) => {
+                      const active = config.mode === fx.id;
+                      return (
+                        <button
+                          key={fx.id}
+                          type="button"
+                          disabled={isGuest}
+                          onClick={() => onConfigChange({ mode: fx.id })}
+                          className={`rounded-2xl border p-3 text-left transition ${
+                            active
+                              ? 'border-white bg-white/15 shadow-md'
+                              : 'border-white/10 bg-white/5 hover:bg-white/10'
+                          } ${isGuest ? 'opacity-60 cursor-not-allowed' : ''}`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white">{fx.label}</span>
+                            {active && (
+                              <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-black">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 text-[11px] leading-snug text-white/60">
+                            {fx.description}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {tab === 'stage' && (
             <div className="space-y-4">
               {/* Vibe Profiles */}

@@ -14,7 +14,23 @@ export interface ColorPalette {
   highlight: RgbColor;
 }
 
-export type LightMode = 'lasers' | 'matrix' | 'tunnel' | 'monolith' | 'arena' | 'aurora';
+export type LightMode =
+  | 'lasers'
+  | 'matrix'
+  | 'arena'
+  | 'strobe'
+  | 'monolith'
+  | 'spectrum'
+  | 'radial'
+  | 'wave'
+  | 'grid'
+  | 'tunnel'
+  | 'kaleido'
+  | 'prism'
+  | 'warp'
+  | 'aurora';
+
+export type AutoCycleSetting = 'off' | 'drops' | '30s';
 
 export type VibeProfile = 'home' | 'party' | 'club';
 
@@ -73,6 +89,8 @@ export interface AudioMetrics {
 export interface LightConfig {
   profile: VibeProfile;
   mode: LightMode;
+  autoCycle: AutoCycleSetting;
+  sharpness: number;
   sensitivity: number;
   noiseGate: number;
   intensity: number;

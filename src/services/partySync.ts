@@ -29,8 +29,10 @@ export interface PartySyncPacket {
   snarePulse: boolean;
   dropPulse: boolean;
   bpm: number;
+  spec: number[];
   mode: LightMode;
   profile: VibeProfile;
+  sharpness: number;
   intensity: number;
   gentleMode: boolean;
   palette: ColorPalette;
@@ -291,6 +293,14 @@ export class PartySyncClient {
     this.pendingSnarePulse = false;
     this.pendingDropPulse = false;
 
+    const spec = new Float32Array(64);
+    if (Array.isArray(p.spec) && p.spec.length > 0) {
+      for (let i = 0; i < 64; i += 1) {
+        const idx = Math.min(p.spec.length - 1, Math.floor((i / 64) * p.spec.length));
+        spec[i] = (p.spec[idx] / 100) * staleScale;
+      }
+    }
+
     return {
       subBass: p.subBass * staleScale,
       bass: p.bass * staleScale,
@@ -305,7 +315,7 @@ export class PartySyncClient {
       isSnareFrame,
       isDropFrame,
       bpm: p.bpm,
-      spectrum: new Float32Array(64),
+      spectrum: spec,
       peakLevel: p.energy * staleScale,
     };
   }

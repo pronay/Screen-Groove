@@ -5,12 +5,16 @@ import {
   MicOff,
   Minimize2,
   Radio,
+  Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Users,
 } from 'lucide-react';
-import type { AudioSourceType, LightConfig, LightMode } from '../types/music';
+import type { AudioSourceType, AutoCycleSetting, LightConfig, LightMode } from '../types/music';
 import type { PartyStatusSnapshot } from '../services/partySync';
+import { EFFECTS_LIBRARY } from '../utils/vibeProfiles';
+import type { ModalTab } from './ConnectModal';
 
 interface ControlDockProps {
   visible: boolean;
@@ -21,21 +25,19 @@ interface ControlDockProps {
   wakeLockActive: boolean;
   onToggleMic: () => void;
   onModeChange: (mode: LightMode) => void;
+  onCycleAutoMode: () => void;
   onIntensityChange: (intensity: number) => void;
   onToggleWakeLock: () => void;
   onToggleFullscreen: () => void;
   onHideHud: () => void;
-  onOpenModal: (tab?: 'audio' | 'party' | 'stage' | 'spotify' | 'theme') => void;
+  onOpenModal: (tab?: ModalTab) => void;
 }
 
-const MODES: Array<{ id: LightMode; label: string }> = [
-  { id: 'lasers', label: 'Lasers' },
-  { id: 'matrix', label: 'Matrix' },
-  { id: 'tunnel', label: 'Tunnel' },
-  { id: 'monolith', label: 'Monolith' },
-  { id: 'arena', label: 'Arena' },
-  { id: 'aurora', label: 'Aurora' },
-];
+const AUTO_CYCLE_LABEL: Record<AutoCycleSetting, string> = {
+  off: 'Auto: Off',
+  drops: 'Auto: Drops',
+  '30s': 'Auto: 30s',
+};
 
 export function ControlDock({
   visible,
@@ -46,6 +48,7 @@ export function ControlDock({
   wakeLockActive,
   onToggleMic,
   onModeChange,
+  onCycleAutoMode,
   onIntensityChange,
   onToggleWakeLock,
   onToggleFullscreen,
@@ -68,13 +71,23 @@ export function ControlDock({
 
   return (
     <div
-      className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex w-[min(95vw,660px)] -translate-x-1/2 flex-col gap-2.5 rounded-3xl border border-white/15 bg-black/55 p-3 backdrop-blur-2xl shadow-2xl sm:bottom-6 sm:p-3.5"
+      className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex w-[min(95vw,700px)] -translate-x-1/2 flex-col gap-2.5 rounded-3xl border border-white/15 bg-black/55 p-3 backdrop-blur-2xl shadow-2xl sm:bottom-6 sm:p-3.5"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Top Row: Stage Modes + Desktop Brightness */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
-        <div className="flex items-center gap-1.5">
-          {MODES.map((m) => {
+      {/* Top Row: Scrollable 14 Effects + All FX button + Desktop Brightness */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => onOpenModal('effects')}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30 transition"
+            title="Browse all 14 effects and sharpness controls"
+          >
+            <Sparkles className="h-3 w-3" />
+            14 FX
+          </button>
+
+          {EFFECTS_LIBRARY.map((m) => {
             const active = config.mode === m.id;
             return (
               <button
@@ -94,7 +107,7 @@ export function ControlDock({
           })}
         </div>
 
-        <div className="hidden items-center gap-2 pl-2 sm:flex">
+        <div className="hidden shrink-0 items-center gap-2 pl-2 sm:flex">
           <Sun className="h-3.5 w-3.5 text-white/70" />
           <input
             type="range"
@@ -103,20 +116,20 @@ export function ControlDock({
             step={0.05}
             value={config.intensity}
             onChange={(e) => onIntensityChange(parseFloat(e.target.value))}
-            className="sg-range w-24"
+            className="sg-range w-20"
             aria-label="Room brightness"
           />
         </div>
       </div>
 
-      {/* Bottom Row: Audio / Party Status + Display Controls */}
+      {/* Bottom Row: Audio / Party / Auto-Cycle + Display Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {isGuest ? (
             <button
               type="button"
               onClick={() => onOpenModal('party')}
-              className="inline-flex items-center gap-1.5 rounded-full bg-fuchsia-500/25 border border-fuchsia-400/45 px-3.5 py-2 text-xs font-semibold text-fuchsia-100 hover:bg-fuchsia-500/35 transition"
+              className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/45 bg-fuchsia-500/25 px-3.5 py-2 text-xs font-semibold text-fuchsia-100 hover:bg-fuchsia-500/35 transition"
             >
               <Radio className="h-3.5 w-3.5 text-fuchsia-300 animate-pulse" />
               Party Synced{partyStatus.latencyMs > 0 ? ` (${partyStatus.latencyMs}ms)` : ''}
@@ -136,11 +149,27 @@ export function ControlDock({
             </button>
           )}
 
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={onCycleAutoMode}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-2 text-xs font-medium transition ${
+                config.autoCycle !== 'off'
+                  ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
+                  : 'bg-white/10 text-white/75 hover:bg-white/20'
+              }`}
+              title="Automatically switch effects on drops or every 30s"
+            >
+              <Shuffle className="h-3 w-3" />
+              {AUTO_CYCLE_LABEL[config.autoCycle]}
+            </button>
+          )}
+
           {isHost && (
             <button
               type="button"
               onClick={() => onOpenModal('party')}
-              className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/35 bg-fuchsia-500/20 px-3 py-2 text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500/30 transition"
+              className="inline-flex items-center gap-1 rounded-full border border-fuchsia-400/35 bg-fuchsia-500/20 px-2.5 py-2 text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500/30 transition"
             >
               <Users className="h-3.5 w-3.5 text-fuchsia-300" />
               {partyStatus.roomCode} · {partyStatus.peerCount + 1}
@@ -184,7 +213,7 @@ export function ControlDock({
 
           <button
             type="button"
-            onClick={() => onOpenModal('stage')}
+            onClick={() => onOpenModal('effects')}
             className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/25 transition"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />

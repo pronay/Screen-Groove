@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import type { AudioMetrics, ColorPalette, LightConfig, PartyRole } from '../types/music';
+import type { AudioMetrics, ColorPalette, LightConfig, LightMode, PartyRole } from '../types/music';
 import { lerpPalette, rgbToCss } from '../utils/colorExtractor';
-import { STAGE_FRAGMENT_SHADER, STAGE_VERTEX_SHADER } from '../webgl/stageShaders';
+import { buildFragmentShader, STAGE_VERTEX_SHADER } from '../webgl/stageShaders';
 
 interface StageCanvasProps {
   sampleMetrics: (nowMs: number) => AudioMetrics;
@@ -14,14 +14,10 @@ interface StageCanvasProps {
   onCanvasTap?: () => void;
 }
 
-const MODE_INDEX: Record<LightConfig['mode'], number> = {
-  lasers: 0,
-  matrix: 1,
-  tunnel: 2,
-  monolith: 3,
-  arena: 4,
-  aurora: 5,
-};
+interface CachedProgram {
+  program: WebGLProgram;
+  uniforms: Record<string, WebGLUniformLocation | null>;
+}
 
 const ROLE_INDEX: Record<PartyRole, number> = {
   sync: 0,
@@ -29,6 +25,34 @@ const ROLE_INDEX: Record<PartyRole, number> = {
   right: 2,
   chase: 3,
 };
+
+const UNIFORM_NAMES = [
+  'uResolution',
+  'uTime',
+  'uSubBass',
+  'uBass',
+  'uMid',
+  'uHigh',
+  'uEnergy',
+  'uBeat',
+  'uSnare',
+  'uBuildup',
+  'uDrop',
+  'uBeatCount',
+  'uSnareCount',
+  'uIntensity',
+  'uGentle',
+  'uSharpness',
+  'uZoneRole',
+  'uPeerSlot',
+  'uPeerTotal',
+  'uSpectrumTex',
+  'uPrimary',
+  'uSecondary',
+  'uTertiary',
+  'uBackground',
+  'uHighlight',
+];
 
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
   const shader = gl.createShader(type);
@@ -42,9 +66,9 @@ function compileShader(gl: WebGL2RenderingContext, type: number, source: string)
   return shader;
 }
 
-function createProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
+function buildModeProgram(gl: WebGL2RenderingContext, mode: LightMode): CachedProgram | null {
   const vs = compileShader(gl, gl.VERTEX_SHADER, STAGE_VERTEX_SHADER);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, STAGE_FRAGMENT_SHADER);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, buildFragmentShader(mode));
   if (!vs || !fs) return null;
 
   const program = gl.createProgram();
@@ -59,7 +83,12 @@ function createProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
     gl.deleteProgram(program);
     return null;
   }
-  return program;
+
+  const uniforms: Record<string, WebGLUniformLocation | null> = {};
+  for (const name of UNIFORM_NAMES) {
+    uniforms[name] = gl.getUniformLocation(program, name);
+  }
+  return { program, uniforms };
 }
 
 export function StageCanvas({
@@ -92,17 +121,17 @@ export function StageCanvas({
 
     const gl = canvas.getContext('webgl2', {
       alpha: false,
-      antialias: false,
+      antialias: true,
       powerPreference: 'high-performance',
     });
 
-    const program = gl ? createProgram(gl) : null;
-    const ctx2d = !gl || !program ? canvas.getContext('2d') : null;
+    const ctx2d = !gl ? canvas.getContext('2d') : null;
+    const programCache = new Map<LightMode, CachedProgram>();
 
     let rafId = 0;
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
+    let renderScale = Math.min(window.devicePixelRatio || 1, 2.5);
     let slowFrameCount = 0;
 
     let phase = 0;
@@ -113,9 +142,10 @@ export function StageCanvas({
 
     let vao: WebGLVertexArrayObject | null = null;
     let vbo: WebGLBuffer | null = null;
-    const uniforms: Record<string, WebGLUniformLocation | null> = {};
+    let specTex: WebGLTexture | null = null;
+    const specBytes = new Uint8Array(64);
 
-    if (gl && program) {
+    if (gl) {
       vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       vbo = gl.createBuffer();
@@ -125,39 +155,26 @@ export function StageCanvas({
         new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
         gl.STATIC_DRAW,
       );
-      const posLoc = gl.getAttribLocation(program, 'aPosition');
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
-      const names = [
-        'uResolution',
-        'uTime',
-        'uMode',
-        'uSubBass',
-        'uBass',
-        'uMid',
-        'uHigh',
-        'uEnergy',
-        'uBeat',
-        'uSnare',
-        'uBuildup',
-        'uDrop',
-        'uBeatCount',
-        'uSnareCount',
-        'uIntensity',
-        'uGentle',
-        'uZoneRole',
-        'uPeerSlot',
-        'uPeerTotal',
-        'uPrimary',
-        'uSecondary',
-        'uTertiary',
-        'uBackground',
-        'uHighlight',
-      ];
-      for (const name of names) {
-        uniforms[name] = gl.getUniformLocation(program, name);
+      // Build initial mode shader and bind vertex attribute location 0
+      const initial = buildModeProgram(gl, configRef.current.mode);
+      if (initial) {
+        programCache.set(configRef.current.mode, initial);
+        const posLoc = gl.getAttribLocation(initial.program, 'aPosition');
+        if (posLoc >= 0) {
+          gl.enableVertexAttribArray(posLoc);
+          gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+        }
       }
+
+      specTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, specTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 64, 1, 0, gl.RED, gl.UNSIGNED_BYTE, specBytes);
     }
 
     const resize = () => {
@@ -175,16 +192,34 @@ export function StageCanvas({
     resize();
     window.addEventListener('resize', resize);
 
+    const getProgramForMode = (mode: LightMode): CachedProgram | null => {
+      if (!gl) return null;
+      const existing = programCache.get(mode);
+      if (existing) return existing;
+      const built = buildModeProgram(gl, mode);
+      if (built) {
+        const posLoc = gl.getAttribLocation(built.program, 'aPosition');
+        if (posLoc >= 0) {
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+          gl.enableVertexAttribArray(posLoc);
+          gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+        }
+        programCache.set(mode, built);
+      }
+      return built;
+    };
+
     const renderFrame = (nowMs: number) => {
       const rawDt = (nowMs - lastFrameMs) / 1000;
       const dt = Math.min(0.05, Math.max(0.004, rawDt));
       lastFrameMs = nowMs;
 
-      // Dynamic resolution scaling keeps mobile GPUs locked near 60 FPS
-      if (rawDt > 0.028) {
+      // Only ease resolution down if framerate drops significantly below 35 FPS, keeping >= 1.0x crispness.
+      if (rawDt > 0.032) {
         slowFrameCount += 1;
-        if (slowFrameCount > 24 && renderScale > 0.75) {
-          renderScale = Math.max(0.7, renderScale - 0.25);
+        if (slowFrameCount > 30 && renderScale > 1.0) {
+          renderScale = Math.max(1.0, renderScale - 0.25);
           slowFrameCount = 0;
           resize();
         }
@@ -209,18 +244,30 @@ export function StageCanvas({
 
       const beatPower = cfg.gentleMode ? metrics.beat * 0.55 : metrics.beat;
       const dropPower = cfg.gentleMode ? metrics.drop * 0.45 : metrics.drop;
-      phase += dt * (0.2 + metrics.energy * 2.2 + beatPower * 0.8 + metrics.buildup * 1.4 + dropPower * 1.1);
+      phase += dt * (0.22 + metrics.energy * 2.2 + beatPower * 0.85 + metrics.buildup * 1.4 + dropPower * 1.1);
 
       if (metrics.isBeatFrame) beatCount += 1;
       if (metrics.isSnareFrame) snareCount += 1;
 
-      if (gl && program) {
+      const activeProgram = getProgramForMode(cfg.mode);
+
+      if (gl && activeProgram && specTex) {
+        for (let i = 0; i < 64; i += 1) {
+          const val = i < metrics.spectrum.length ? metrics.spectrum[i] : 0;
+          specBytes[i] = Math.max(0, Math.min(255, Math.round(val * 255)));
+        }
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, specTex);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 1, gl.RED, gl.UNSIGNED_BYTE, specBytes);
+
+        const { program, uniforms } = activeProgram;
         gl.useProgram(program);
         gl.bindVertexArray(vao);
 
+        gl.uniform1i(uniforms.uSpectrumTex, 0);
         gl.uniform2f(uniforms.uResolution, canvas.width, canvas.height);
         gl.uniform1f(uniforms.uTime, phase);
-        gl.uniform1i(uniforms.uMode, MODE_INDEX[cfg.mode] ?? 0);
         gl.uniform1f(uniforms.uSubBass, metrics.subBass);
         gl.uniform1f(uniforms.uBass, metrics.bass);
         gl.uniform1f(uniforms.uMid, metrics.mid);
@@ -234,6 +281,7 @@ export function StageCanvas({
         gl.uniform1f(uniforms.uSnareCount, snareCount);
         gl.uniform1f(uniforms.uIntensity, cfg.intensity);
         gl.uniform1f(uniforms.uGentle, cfg.gentleMode ? 1.0 : 0.0);
+        gl.uniform1f(uniforms.uSharpness, cfg.sharpness);
 
         const role = roleRef.current;
         gl.uniform1i(uniforms.uZoneRole, ROLE_INDEX[role.zoneRole] ?? 0);
@@ -248,7 +296,6 @@ export function StageCanvas({
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       } else if (ctx2d) {
-        // Minimal 2D fallback if WebGL2 is unavailable
         ctx2d.globalCompositeOperation = 'source-over';
         ctx2d.fillStyle = rgbToCss(pal.background, 1);
         ctx2d.fillRect(0, 0, width, height);
@@ -271,9 +318,13 @@ export function StageCanvas({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
       if (gl) {
+        if (specTex) gl.deleteTexture(specTex);
         if (vbo) gl.deleteBuffer(vbo);
         if (vao) gl.deleteVertexArray(vao);
-        if (program) gl.deleteProgram(program);
+        for (const cached of programCache.values()) {
+          gl.deleteProgram(cached.program);
+        }
+        programCache.clear();
       }
     };
   }, []);
